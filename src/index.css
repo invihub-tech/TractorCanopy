@@ -211,3 +211,62 @@
 .tc-animate-ticker {
   animation: tcTickerFade 0.35s ease-out forwards;
 }
+
+@keyframes tcKenBurns {
+  0% {
+    transform: scale(1);
+  }
+  100% {
+    transform: scale(1.06);
+  }
+}
+
+.tc-ken-burns {
+  animation: tcKenBurns 7s ease-out forwards;
+}
+
+@keyframes tcHeroUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.tc-hero-up {
+  opacity: 0;
+  animation: tcHeroUp 0.65s cubic-bezier(0.2, 0.65, 0.25, 1) forwards;
+}
+
+@keyframes tcMarquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.tc-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: tcMarquee 32s linear infinite;
+}
+
+.tc-marquee-wrap:hover .tc-marquee-track,
+.tc-marquee-wrap:focus-within .tc-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-ken-burns,
+  .tc-hero-up,
+  .tc-marquee-track {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

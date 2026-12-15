@@ -116,11 +116,11 @@ function serveStaticFile(res, filePath) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-export function createRequestHandler({ serveDist = true } = {}) {
+export function createServer() {
   initSchema();
   seedDatabase();
 
-  return async (req, res) => {
+  return http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') {
       res.writeHead(204, {
         'Access-Control-Allow-Origin': '*',
@@ -983,11 +983,7 @@ export function createRequestHandler({ serveDist = true } = {}) {
         return sendJson(res, 404, { error: 'API route not found' });
       }
 
-      if (!serveDist || !fs.existsSync(DIST_DIR)) {
-        if (!serveDist) {
-          return sendJson(res, 404, { error: 'Route not found' });
-        }
-      } else {
+      if (fs.existsSync(DIST_DIR)) {
         const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         const candidate = path.resolve(DIST_DIR, safeRel);
         if (
@@ -1009,22 +1005,7 @@ export function createRequestHandler({ serveDist = true } = {}) {
       console.error('Server error:', err);
       sendJson(res, 500, { error: err.message || 'Internal server error' });
     }
-  };
-}
-
-export function createServer() {
-  return http.createServer(createRequestHandler({ serveDist: true }));
-}
-
-export function createApiMiddleware() {
-  const handler = createRequestHandler({ serveDist: false });
-  return (req, res, next) => {
-    const pathname = (req.url || '').split('?')[0];
-    if (!pathname.startsWith('/api/') && !pathname.startsWith('/uploads/')) {
-      return next();
-    }
-    return handler(req, res);
-  };
+  });
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;

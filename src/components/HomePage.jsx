@@ -1,33 +1,113 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
   BadgePercent,
   Building2,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Compass,
   CreditCard,
   ShieldCheck,
+  ShoppingBag,
+  Star,
   Tractor,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductVisual } from './BrandVisuals';
 
+const PRODUCT_SHOWCASE_TABS = [
+  { id: 'featured', label: 'All Featured' },
+  { id: 'compact', label: 'Compact Tractors' },
+  { id: 'mower-rtv', label: 'Zero-Turn & RTV' },
+  { id: 'canopies', label: 'Canopy Tops' },
+  { id: 'accessories', label: 'Guards & Accessories' },
+];
+
 export default function HomePage({ onSelectProduct, onNavigate }) {
-  const { companyInfo, heroSlides, products, dealerSession } = useStore();
+  const {
+    companyInfo,
+    heroSlides,
+    products,
+    brands,
+    brandOrder,
+    testimonials,
+    dealerSession,
+  } = useStore();
   const [heroIndex, setHeroIndex] = useState(0);
+  const [activeTab, setActiveTab] = useState('featured');
+  const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0 });
+  const tabListRef = useRef(null);
+  const tabButtonRefs = useRef({});
   const trackRef = useRef(null);
   const isPausedRef = useRef(false);
 
-  const featuredList = products.filter((p) => p.featuredOnHome);
-  const featuredProducts = featuredList.length > 0 ? featuredList : products.slice(0, 4);
+  const visibleBrands = useMemo(
+    () => brandOrder.filter((name) => Boolean(brands[name])),
+    [brandOrder, brands]
+  );
+
+  const activeProducts = useMemo(() => {
+    let filtered = products;
+    if (activeTab === 'featured') {
+      const feat = products.filter((p) => p.featuredOnHome);
+      filtered = feat.length > 0 ? feat : products.slice(0, 5);
+    } else if (activeTab === 'compact') {
+      filtered = products.filter(
+        (p) => String(p.subCategory || '').toUpperCase() === 'COMPACT TRACTORS'
+      );
+    } else if (activeTab === 'mower-rtv') {
+      filtered = products.filter((p) => {
+        const sub = String(p.subCategory || '').toUpperCase();
+        const name = String(p.name || '').toUpperCase();
+        return (
+          sub === 'ZERO TURN MOWERS' ||
+          sub === 'UTILITY VEHICLES' ||
+          name.includes('RTV') ||
+          name.includes('STIHL')
+        );
+      });
+    } else if (activeTab === 'canopies') {
+      filtered = products.filter(
+        (p) => String(p.category || '').toLowerCase() === 'canopies'
+      );
+    } else if (activeTab === 'accessories') {
+      filtered = products.filter(
+        (p) => String(p.category || '').toLowerCase() !== 'canopies'
+      );
+    }
+    return filtered.length > 0 ? filtered : products;
+  }, [products, activeTab]);
+
   const marqueeProducts =
-    featuredProducts.length > 1
-      ? [...featuredProducts, ...featuredProducts]
-      : featuredProducts;
+    activeProducts.length > 1
+      ? [...activeProducts, ...activeProducts]
+      : activeProducts;
+
+  useLayoutEffect(() => {
+    const updateIndicator = () => {
+      const btn = tabButtonRefs.current[activeTab];
+      const container = tabListRef.current;
+      if (!btn || !container) return;
+      setIndicatorStyle({
+        left: btn.offsetLeft,
+        width: btn.offsetWidth,
+      });
+    };
+    updateIndicator();
+    window.addEventListener('resize', updateIndicator);
+    return () => window.removeEventListener('resize', updateIndicator);
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (trackRef.current) {
+      trackRef.current.scrollLeft = 0;
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     const el = trackRef.current;
-    if (!el || featuredProducts.length <= 1) return undefined;
+    if (!el || activeProducts.length <= 1) return undefined;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -57,7 +137,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [featuredProducts.length]);
+  }, [activeProducts.length, activeTab]);
 
   useEffect(() => {
     if (heroSlides.length === 0) return undefined;
@@ -92,34 +172,89 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
 
   return (
     <main>
-      {/* 1. Full-Width Hero Carousel (Slider Revolution SR7_3_1 — pure photography, 600px desktop) */}
+      {/* 1. Full-Width Hero Carousel with Editorial Scrim Overlay & Ken Burns Motion */}
       <section
-        className="relative h-[210px] w-full overflow-hidden bg-[#1E3521] sm:h-[360px] md:h-[460px] lg:h-[600px]"
+        className="relative min-h-[300px] w-full overflow-hidden bg-[#1E3521] sm:h-[400px] md:h-[490px] lg:h-[600px]"
         aria-label="Featured canopies showcase"
       >
-        {heroSlides.map((slide, idx) => (
-          <div
-            key={slide.id}
-            className={`absolute inset-0 transition-opacity duration-700 ${
-              idx === heroIndex ? 'z-10 opacity-100' : 'z-0 opacity-0'
-            }`}
-          >
-            <img
-              src={slide.src}
-              alt={slide.alt}
-              className={`h-full w-full object-cover ${
-                idx === 0 ? 'object-top' : 'object-center'
+        {heroSlides.map((slide, idx) => {
+          const isActive = idx === heroIndex;
+          return (
+            <div
+              key={slide.id}
+              className={`absolute inset-0 transition-opacity duration-700 ${
+                isActive ? 'z-10 opacity-100' : 'z-0 opacity-0'
               }`}
-            />
+            >
+              <img
+                src={slide.src}
+                alt={slide.alt}
+                className={`h-full w-full object-cover ${
+                  idx === 0 ? 'object-top' : 'object-center'
+                } ${isActive ? 'tc-ken-burns' : ''}`}
+              />
+            </div>
+          );
+        })}
+
+        {/* Dark Left-to-Right Gradient Scrim */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-r from-[#0B170D]/85 via-[#0B170D]/55 to-transparent"
+        />
+
+        {/* Staggered Editorial Text & Dual CTA Overlay */}
+        <div className="relative z-10 mx-auto flex h-full min-h-[300px] max-w-[1905px] items-center px-12 py-8 sm:min-h-0 sm:px-16 md:px-20 lg:px-[92px]">
+          <div key={heroIndex} className="max-w-[600px] text-white">
+            <span
+              style={{ animationDelay: '0ms' }}
+              className="tc-hero-up inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/35 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#86EFAC] backdrop-blur-[2px]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              OEM Color-Matched Aluminum · Bolt-On ROPS
+            </span>
+            <h1
+              style={{ animationDelay: '90ms' }}
+              className="tc-hero-up font-poppins-serif mt-3 text-[26px] font-bold leading-[1.1] tracking-tight text-white drop-shadow-sm sm:text-[38px] lg:text-[50px]"
+            >
+              Sun Or Rain, We&rsquo;ve Got You Covered.
+            </h1>
+            <p
+              style={{ animationDelay: '170ms' }}
+              className="tc-hero-up mt-3 text-[13px] leading-[1.55] text-white/90 sm:text-[15px] lg:text-[16px]"
+            >
+              Heavy-duty aluminum tractor &amp; zero-turn canopies paired with laser-cut steel mounting kits across 11 OEM brands.
+            </p>
+            <div
+              style={{ animationDelay: '250ms' }}
+              className="tc-hero-up mt-5 flex flex-wrap gap-3"
+            >
+              <button
+                type="button"
+                onClick={() => onNavigate?.('fitment')}
+                className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-[3px] bg-[#005829] px-5 py-2.5 text-[13px] font-semibold text-white shadow-lg transition-colors hover:bg-[#29512F] sm:text-[14px]"
+              >
+                <Compass className="h-4 w-4" />
+                <span>Find Your Canopy</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('shop')}
+                className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-[3px] border border-white/60 bg-black/25 px-5 py-2.5 text-[13px] font-semibold text-white backdrop-blur-[2px] transition-colors hover:bg-white hover:text-[#122014] sm:text-[14px]"
+              >
+                <ShoppingBag className="h-4 w-4" />
+                <span>Shop All Canopies</span>
+              </button>
+            </div>
           </div>
-        ))}
+        </div>
 
         {/* Hero Prev / Next Circular Arrows */}
         <button
           type="button"
           onClick={handleHeroPrev}
           aria-label="Previous slide"
-          className="absolute left-5 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-[#333333]/82 text-white transition-colors duration-300 hover:bg-black"
+          className="absolute left-2 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-[#333333]/82 text-white transition-colors duration-300 hover:bg-black sm:left-5 sm:h-10 sm:w-10"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -127,18 +262,71 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
           type="button"
           onClick={handleHeroNext}
           aria-label="Next slide"
-          className="absolute right-5 top-1/2 z-20 flex h-10 w-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-[#333333]/82 text-white transition-colors duration-300 hover:bg-black"
+          className="absolute right-2 top-1/2 z-20 flex h-9 w-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-[#333333]/82 text-white transition-colors duration-300 hover:bg-black sm:right-5 sm:h-10 sm:w-10"
         >
           <ChevronRight className="h-5 w-5" />
         </button>
       </section>
 
-      {/* 2. Intro Value Proposition Strip */}
-      <section className="bg-white pb-[20px] pt-[25px]">
-        <div className="tc-container text-center">
-          <p className="text-[16px] font-semibold leading-[22.4px] text-[#29512F]">
-            {companyInfo.aboutCopy}
-          </p>
+      {/* 2. Trust Guarantees & Clickable OEM Brand Marquee Strip (Replaces duplicate aboutCopy) */}
+      <section className="border-b border-[#EAEAEA] bg-white py-5">
+        <div className="tc-container">
+          <div className="mb-4 grid grid-cols-2 gap-2.5 text-[12px] font-semibold text-[#122014] sm:text-[13px] lg:grid-cols-4">
+            <div className="flex items-center justify-center gap-2 rounded border border-[#E6ECE6] bg-[#F7FAF7] px-3 py-2 text-center">
+              <Award className="h-4 w-4 shrink-0 text-[#005829]" />
+              <span>Engineered &amp; Powder Coated in USA</span>
+            </div>
+            <div className="flex items-center justify-center gap-2 rounded border border-[#E6ECE6] bg-[#F7FAF7] px-3 py-2 text-center">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[#005829]" />
+              <span>Heavy-Duty Aluminum + Steel Mounts</span>
+            </div>
+            <div className="flex items-center justify-center gap-2 rounded border border-[#E6ECE6] bg-[#F7FAF7] px-3 py-2 text-center">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#005829]" />
+              <span>Verified eBay &amp; Amazon Top Seller</span>
+            </div>
+            <div className="flex items-center justify-center gap-2 rounded border border-[#E6ECE6] bg-[#F7FAF7] px-3 py-2 text-center">
+              <Tractor className="h-4 w-4 shrink-0 text-[#005829]" />
+              <span>{visibleBrands.length} OEM Brands · 290+ Models</span>
+            </div>
+          </div>
+
+          {visibleBrands.length > 0 && (
+            <div
+              className="tc-marquee-wrap relative overflow-hidden py-1"
+              style={{
+                maskImage:
+                  'linear-gradient(to right, transparent, black 4%, black 96%, transparent)',
+                WebkitMaskImage:
+                  'linear-gradient(to right, transparent, black 4%, black 96%, transparent)',
+              }}
+              aria-label="Supported tractor and mower brands"
+            >
+              <div className="tc-marquee-track gap-3">
+                {[...visibleBrands, ...visibleBrands].map((brandName, idx) => {
+                  const cfg = brands[brandName];
+                  return (
+                    <button
+                      key={`${brandName}-${idx}`}
+                      type="button"
+                      onClick={() => onNavigate?.('brand', { brand: brandName })}
+                      className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md border border-[#E6E6E6] bg-[#FAFAFA] px-4 py-2 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#29512F] hover:bg-white hover:shadow-sm"
+                    >
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full border border-black/15"
+                        style={{ backgroundColor: cfg?.accentHex || '#29512F' }}
+                      />
+                      <span className="text-[13px] font-bold tracking-wide text-[#122014] whitespace-nowrap">
+                        {brandName}
+                      </span>
+                      <span className="hidden text-[11px] font-medium text-[#69727D] sm:inline whitespace-nowrap">
+                        · {cfg?.defaultColor || 'OEM Match'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -167,12 +355,55 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
         </div>
       </section>
 
-      {/* 4. Products Auto-Scrolling Carousel Section (Right-to-Left continuous loop) */}
-      <section className="bg-white pb-[50px] pt-[20px]">
+      {/* 4. Interactive Tabbed Showcase + Right-to-Left Auto-Scrolling Carousel */}
+      <section className="bg-white pb-[50px] pt-[30px]">
         <div className="tc-container">
-          <h2 className="font-poppins-serif mb-8 text-center text-[33.6px] font-semibold leading-[1] text-[#29512F]">
-            Products
-          </h2>
+          <div className="mb-6 flex flex-col items-center justify-between gap-4">
+            <h2 className="font-poppins-serif text-center text-[33.6px] font-semibold leading-[1] text-[#29512F]">
+              Products
+            </h2>
+
+            {/* Category / Equipment Tabbed Switcher with Sliding Underline */}
+            <div className="w-full max-w-full overflow-x-auto pb-1">
+              <div
+                ref={tabListRef}
+                role="tablist"
+                aria-label="Filter showcased products by equipment or type"
+                className="relative mx-auto flex w-max items-center border-b border-[#E5E5E5]"
+              >
+                {PRODUCT_SHOWCASE_TABS.map((tab) => {
+                  const isSelected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabButtonRefs.current[tab.id] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`cursor-pointer px-4 py-2.5 text-[13px] font-semibold whitespace-nowrap transition-colors sm:px-5 sm:text-[14px] ${
+                        isSelected
+                          ? 'text-[#005829]'
+                          : 'text-[#69727D] hover:text-[#122014]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-0 h-[3px] rounded-t bg-[#005829] transition-all duration-300 ease-out"
+                  style={{
+                    transform: `translateX(${indicatorStyle.left}px)`,
+                    width: `${indicatorStyle.width}px`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
 
           <div
             className="relative px-2 md:px-6"
@@ -195,7 +426,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
             >
               {marqueeProducts.map((product, idx) => (
                 <article
-                  key={`${product.id}-${idx}`}
+                  key={`${activeTab}-${product.id}-${idx}`}
                   onClick={() => onSelectProduct(product)}
                   className="group relative w-[calc(50%-8px)] shrink-0 cursor-pointer border border-[#F1F1F1] bg-white p-3 transition-shadow duration-300 hover:shadow-md md:w-[calc(25%-18px)]"
                 >
@@ -239,6 +470,78 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
           </div>
         </div>
       </section>
+
+      {/* 4.5 Customer Installs / Polaroid Testimonials Wall */}
+      {testimonials.length > 0 && (
+        <section className="border-t border-[#EAEAEA] bg-[#162318] py-12 text-white">
+          <div className="tc-container">
+            <div className="mb-9 flex flex-col items-center justify-between gap-4 text-center md:flex-row md:text-left">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#86EFAC]">
+                  <Star className="h-3.5 w-3.5 fill-[#DC9A0E] text-[#DC9A0E]" />
+                  Verified Tractor &amp; Mower Installs
+                </span>
+                <h2 className="font-poppins-serif mt-2.5 text-[28px] font-semibold leading-tight text-white sm:text-[32px]">
+                  Trusted on Farms &amp; Commercial Fleets
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('testimonials')}
+                className="cursor-pointer rounded-[3px] border border-white/30 bg-white/10 px-5 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-white hover:text-[#122014]"
+              >
+                Read All Owner Stories →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-6 md:grid-cols-3 md:gap-8">
+              {testimonials.slice(0, 3).map((item, idx) => {
+                const tiltClass =
+                  idx % 3 === 0
+                    ? 'md:-rotate-1'
+                    : idx % 3 === 1
+                    ? 'md:rotate-1'
+                    : 'md:-rotate-2';
+                return (
+                  <article
+                    key={`${item.name}-${idx}`}
+                    className={`relative rounded-[2px] border-[7px] border-[#F5F5F2] bg-white p-5 text-[#122014] shadow-[0_12px_28px_rgba(0,0,0,0.35)] transition-transform duration-300 hover:rotate-0 hover:-translate-y-1 ${tiltClass}`}
+                  >
+                    {/* Top Masking-Tape Accent */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-3.5 left-1/2 h-4 w-20 -translate-x-1/2 rotate-[-1deg] bg-[#EAE6D8]/85 shadow-xs"
+                    />
+
+                    <div className="flex items-center justify-between gap-2 border-b border-[#EEEEEE] pb-3">
+                      <span className="rounded bg-[#F1F6F2] px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-[#29512F]">
+                        {item.equipment}
+                      </span>
+                      <div className="flex items-center gap-0.5 text-[#DC9A0E]" aria-label="5 out of 5 stars">
+                        {Array.from({ length: 5 }).map((_, starIdx) => (
+                          <Star
+                            key={starIdx}
+                            className="h-3.5 w-3.5 fill-[#DC9A0E] text-[#DC9A0E]"
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <blockquote className="mt-4 min-h-[84px] text-[14px] leading-[1.6] text-[#333333]">
+                      &ldquo;{item.quote}&rdquo;
+                    </blockquote>
+
+                    <footer className="mt-4 flex items-center justify-between border-t border-[#F0F0F0] pt-3 text-[12px]">
+                      <span className="font-bold text-[#122014]">{item.name}</span>
+                      <span className="font-medium text-[#69727D]">{item.location}</span>
+                    </footer>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 5. Dual Audience Split: Direct Tractor Owners (D2C) vs. Dealers & Pro Program (B2B) */}
       <section className="border-t border-[#EAEAEA] bg-white">

@@ -8,12 +8,17 @@ import {
   CheckCircle2,
   Upload,
   Star,
+  Facebook,
+  Instagram,
+  Twitter,
+  Youtube,
 } from 'lucide-react';
 import {
   INNER_BANNERS,
   TERMS_SECTIONS,
 } from '../data/catalog';
 import { useStore } from '../context/StoreContext';
+import { AmazonBadgeLogo, EbayBadgeLogo } from './BrandVisuals';
 
 function BannerHero({ title, breadcrumbLabel, bgImage, overlayColor, overlayOpacity, onNavigate }) {
   return (
@@ -153,6 +158,13 @@ export function ContactPage({ onNavigate }) {
     }, 3000);
   };
 
+  const socialLinks = [
+    { name: 'Instagram', href: companyInfo.instagramUrl, Icon: Instagram },
+    { name: 'Facebook', href: companyInfo.facebookUrl, Icon: Facebook },
+    { name: 'Twitter', href: companyInfo.twitterUrl, Icon: Twitter },
+    { name: 'YouTube', href: companyInfo.youtubeUrl, Icon: Youtube },
+  ].filter((item) => Boolean(item.href && item.href.trim()));
+
   return (
     <main className="bg-white">
       <div className="tc-container py-12 text-center">
@@ -208,6 +220,60 @@ export function ContactPage({ onNavigate }) {
             </p>
           </div>
         </div>
+
+        {(socialLinks.length > 0 || companyInfo.ebayUrl || companyInfo.amazonUrl) && (
+          <div className="mt-8 flex flex-col items-center justify-between gap-4 border border-[#F1F1F1] bg-[#F8FAF8] px-6 py-5 sm:flex-row">
+            <div className="text-center sm:text-left">
+              <h2 className="text-[15px] font-semibold text-[#122014]">
+                Follow &amp; Connect With Us
+              </h2>
+              <p className="text-[13px] text-[#69727D]">
+                Reach Tractorcanopz on social media or visit our official marketplace stores.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              {socialLinks.map(({ name, href, Icon }) => (
+                <a
+                  key={name}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={name}
+                  title={name}
+                  className="inline-flex h-10 items-center gap-2 rounded-full border border-[#29512F]/25 bg-white px-4 text-[13px] font-semibold text-[#122014] shadow-xs transition-all hover:border-[#29512F] hover:bg-[#357A41] hover:text-white"
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{name}</span>
+                </a>
+              ))}
+
+              {companyInfo.ebayUrl && (
+                <a
+                  href={companyInfo.ebayUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Visit Tractorcanopz on eBay"
+                  className="flex h-10 w-[72px] items-center justify-center rounded border border-[#122014] bg-black px-2 py-1 transition-opacity hover:opacity-85"
+                >
+                  <EbayBadgeLogo />
+                </a>
+              )}
+
+              {companyInfo.amazonUrl && (
+                <a
+                  href={companyInfo.amazonUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Visit Tractorcanopz on Amazon"
+                  className="flex h-10 w-[72px] items-center justify-center rounded border border-[#DADADA] bg-white px-2 py-1 transition-opacity hover:opacity-85"
+                >
+                  <AmazonBadgeLogo />
+                </a>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <section className="bg-[#F0F0F0] py-12">
