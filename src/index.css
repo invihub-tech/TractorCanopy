@@ -1,0 +1,213 @@
+@import "tailwindcss";
+
+/* Locally extracted font-faces from tractorcanopz.com */
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/fonts/poppins-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/fonts/poppins-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/assets/fonts/poppins-600.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Poppins";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/assets/fonts/poppins-700.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Roboto";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/fonts/roboto-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Cerebri Sans";
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url("/assets/fonts/CerebriSans-Light.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Cerebri Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/fonts/CerebriSans-Regular.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Cerebri Sans";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/fonts/CerebriSans-Medium.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Cerebri Sans";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/assets/fonts/CerebriSans-Bold.ttf") format("truetype");
+}
+
+:root {
+  --tc-forest-green: #29512f;
+  --tc-cta-green: #005829;
+  --tc-social-green: #357a41;
+  --tc-olive-accent: #4d592e;
+  --tc-footer-hover: #597445;
+  --tc-ink-dark: #122014;
+  --tc-bg-white: #ffffff;
+  --tc-surface-about: #f0f0f0;
+  --tc-dropdown-bg: #f4f4f4;
+  --tc-dropdown-border: #dadada;
+  --tc-faq-bg: #dddddd;
+  --tc-faq-border: #d5d8dc;
+  --tc-faq-text-open: #1f2124;
+  --tc-faq-text-closed: #020101;
+  --tc-footer-bg: #000000;
+  --tc-nav-link: #000000;
+  --tc-nav-hover: #707070;
+  --tc-caret: #101010;
+  --tc-heading-default: #292929;
+  --tc-card-title: #444444;
+  --tc-gold-accent: #dc9a0e;
+  --tc-card-border: #f1f1f1;
+  --tc-cart-border: #69727d;
+  --tc-arrow-bg: rgba(51, 51, 51, 0.82);
+
+  --tc-shadow-dropdown: 0px 10px 30px 0px rgba(45, 45, 45, 0.2);
+  --tc-text-shadow-light: 0px 0px 10px rgba(0, 0, 0, 0.3);
+}
+
+@layer base {
+  html {
+    font-family: "Poppins", "Cerebri Sans", sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--tc-bg-white);
+    color: var(--tc-ink-dark);
+    margin: 0;
+    overflow-x: clip;
+  }
+}
+
+.font-poppins {
+  font-family: "Poppins", sans-serif;
+}
+
+.font-poppins-serif {
+  font-family: "Poppins", "Playfair Display", serif;
+}
+
+.font-roboto {
+  font-family: "Roboto", sans-serif;
+}
+
+.tc-container {
+  width: 100%;
+  max-width: 1920px;
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: clamp(16px, 3vw, 50px);
+  padding-right: clamp(16px, 3vw, 50px);
+}
+
+/* Multi-level Dropdown Menu Reveal (ElementsKit style) */
+.tc-dropdown-panel {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-10px);
+  transition: opacity 0.35s ease, transform 0.4s ease, visibility 0.35s ease;
+  box-shadow: var(--tc-shadow-dropdown);
+}
+
+.tc-nav-item:hover > .tc-dropdown-panel,
+.tc-nav-item:focus-within > .tc-dropdown-panel {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.tc-flyout-parent:hover > .tc-flyout-panel,
+.tc-flyout-parent:focus-within > .tc-flyout-panel {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(0);
+}
+
+.tc-flyout-panel {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-8px);
+  transition: opacity 0.3s ease, transform 0.35s ease, visibility 0.3s ease;
+  box-shadow: var(--tc-shadow-dropdown);
+}
+
+@keyframes tcFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tc-animate-fade-up {
+  animation: tcFadeUp 0.25s ease-out forwards;
+}
+
+@keyframes tcSlideInLeft {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.tc-animate-slide-left {
+  animation: tcSlideInLeft 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes tcTickerFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tc-animate-ticker {
+  animation: tcTickerFade 0.35s ease-out forwards;
+}
