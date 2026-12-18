@@ -2,11 +2,13 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   ABOUT_PARAGRAPHS,
   COMPANY_INFO,
+  DEALER_LOCATIONS,
   FAQ_GROUPS,
   HERO_SLIDES,
   INSTALLATION_GUIDES,
   NAV_ITEMS,
   PRODUCTS,
+  TERMS_SECTIONS,
   TESTIMONIALS,
 } from '../data/catalog';
 import {
@@ -22,9 +24,7 @@ import {
 
 const STORAGE_KEY = 'tc_admin_store_v1';
 const AUTH_STORAGE_KEY = 'tc_admin_session_v1';
-const TOKEN_STORAGE_KEY = 'tc_admin_token_v1';
 const DEALER_STORAGE_KEY = 'tc_dealer_session_v1';
-const DEALER_TOKEN_STORAGE_KEY = 'tc_dealer_token_v1';
 
 const DEFAULT_CATEGORIES = [
   { id: 'cat-canopies', name: 'Canopies', slug: 'canopies', group: 'Canopies', showInNav: true },
@@ -58,6 +58,8 @@ function buildDefaultState() {
     testimonials: [...TESTIMONIALS],
     faqGroups: [...FAQ_GROUPS],
     installationGuides: [...INSTALLATION_GUIDES],
+    termsSections: [...TERMS_SECTIONS],
+    dealerLocations: [...DEALER_LOCATIONS],
     submissions: [],
   };
 }
@@ -95,15 +97,6 @@ function loadAdminSession() {
   }
 }
 
-function loadAdminToken() {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
 function loadDealerSession() {
   if (typeof window === 'undefined') return null;
   try {
@@ -114,23 +107,15 @@ function loadDealerSession() {
   }
 }
 
-function loadDealerToken() {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.sessionStorage.getItem(DEALER_TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
 const StoreContext = createContext(null);
 
 export function StoreProvider({ children }) {
   const [store, setStore] = useState(loadPersistedState);
   const [adminSession, setAdminSession] = useState(loadAdminSession);
-  const [adminToken, setAdminToken] = useState(loadAdminToken);
+  const adminToken = Boolean(adminSession);
   const [dealerSession, setDealerSession] = useState(loadDealerSession);
-  const [dealerToken, setDealerToken] = useState(loadDealerToken);
+  const dealerToken = Boolean(dealerSession);
+  const [sessionVerified, setSessionVerified] = useState(false);
   const [backendConnected, setBackendConnected] = useState(false);
 
   const applySnapshot = useCallback((snapshot) => {
@@ -141,10 +126,36 @@ export function StoreProvider({ children }) {
     }));
   }, []);
 
-  // Hydrate live state from SQLite backend on startup
+  const broadcastSync = useCallback(() => {
+    if (typeof window === 'undefined' || typeof window.BroadcastChannel !== 'function') return;
+    try {
+      const ch = new window.BroadcastChannel('tc_storefront_sync');
+      ch.postMessage({ ts: Date.now() });
+      ch.close();
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const refreshStorefront = useCallback(async () => {
+    try {
+      const res = await fetch('/api/storefront', { cache: 'no-store' });
+      if (!res.ok) return null;
+      const snapshot = await res.json();
+      if (snapshot) {
+        applySnapshot(snapshot);
+        setBackendConnected(true);
+      }
+      return snapshot;
+    } catch {
+      return null;
+    }
+  }, [applySnapshot]);
+
+  // Hydrate live state from SQLite backend on startup & keep tabs in sync
   useEffect(() => {
     let active = true;
-    fetch('/api/storefront')
+    fetch('/api/storefront', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((snapshot) => {
         if (active && snapshot) {
@@ -155,10 +166,88 @@ export function StoreProvider({ children }) {
       .catch(() => {
         if (active) setBackendConnected(false);
       });
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshStorefront();
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    let bc = null;
+    if (typeof window.BroadcastChannel === 'function') {
+      try {
+        bc = new window.BroadcastChannel('tc_storefront_sync');
+        bc.onmessage = () => {
+          if (active) refreshStorefront();
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
+    const pollTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshStorefront();
+    }, 15000);
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      if (bc) bc.close();
+      window.clearInterval(pollTimer);
+    };
+  }, [applySnapshot, refreshStorefront]);
+
+  // Verify Admin & Dealer HttpOnly cookie sessions on mount cleanly (zero 401 console spam)
+  useEffect(() => {
+    let active = true;
+    try {
+      window.sessionStorage.removeItem('tc_admin_token_v1');
+      window.sessionStorage.removeItem('tc_dealer_token_v1');
+    } catch {
+      // ignore
+    }
+
+    fetch('/api/session', { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (!data || !data.ok) {
+          setSessionVerified(true);
+          return;
+        }
+        if (data.admin) {
+          setAdminSession((prev) => ({ ...(prev || {}), ...data.admin }));
+        } else {
+          setAdminSession(null);
+          try {
+            window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
+        if (data.dealer) {
+          setDealerSession((prev) => ({ ...(prev || {}), ...data.dealer }));
+        } else {
+          setDealerSession(null);
+          try {
+            window.sessionStorage.removeItem(DEALER_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
+        setSessionVerified(true);
+      })
+      .catch(() => {
+        if (active) setSessionVerified(true);
+      });
+
     return () => {
       active = false;
     };
-  }, [applySnapshot]);
+  }, []);
 
   useEffect(() => {
     try {
@@ -174,18 +263,17 @@ export function StoreProvider({ children }) {
         'Content-Type': 'application/json',
         ...(options.headers || {}),
       };
-      if (adminToken) {
-        headers.Authorization = `Bearer ${adminToken}`;
-      }
-      const res = await fetch(url, { ...options, headers });
+      const res = await fetch(url, {
+        ...options,
+        headers,
+        credentials: 'same-origin',
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (res.status === 401) {
           setAdminSession(null);
-          setAdminToken(null);
           try {
             window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
-            window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
           } catch {
             // ignore
           }
@@ -194,11 +282,12 @@ export function StoreProvider({ children }) {
       }
       if (data.snapshot) {
         applySnapshot(data.snapshot);
+        broadcastSync();
       }
       setBackendConnected(true);
       return data;
     },
-    [adminToken, applySnapshot]
+    [applySnapshot, broadcastSync]
   );
 
   // Build dynamic navigation items keeping existing structure while reflecting new Brands & Categories
@@ -239,12 +328,13 @@ export function StoreProvider({ children }) {
     });
   }, [store.brandOrder, store.brands, store.categories]);
 
-  // --- Admin Auth via Backend API (with local fallback only if API is offline) ---
+  // --- Admin Auth via Backend API (fail closed when backend is unreachable) ---
   const loginAdmin = async (emailInput, passwordInput) => {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ email: emailInput, password: passwordInput }),
       });
       if (res.status >= 500) {
@@ -259,51 +349,30 @@ export function StoreProvider({ children }) {
         loggedInAt: new Date().toISOString(),
       };
       setAdminSession(session);
-      setAdminToken(data.token);
+      setSessionVerified(true);
       setBackendConnected(true);
       try {
         window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
-        window.sessionStorage.setItem(TOKEN_STORAGE_KEY, data.token);
       } catch {
         // ignore
       }
       return { ok: true };
     } catch {
-      // Offline fallback when Vite runs standalone without backend server
-      const envEmail = (import.meta.env.VITE_ADMIN_EMAIL || 'admin@tractorcanopz.com').trim();
-      const envPassword = import.meta.env.VITE_ADMIN_PASSWORD || 'TractorAdmin!2026';
-      const envName = import.meta.env.VITE_ADMIN_NAME || 'Tractorcanopz Admin';
-
-      if (
-        emailInput.trim().toLowerCase() === envEmail.toLowerCase() &&
-        passwordInput === envPassword
-      ) {
-        const session = {
-          email: envEmail,
-          name: envName,
-          loggedInAt: new Date().toISOString(),
-        };
-        setAdminSession(session);
-        try {
-          window.sessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
-        } catch {
-          // ignore
-        }
-        return { ok: true };
-      }
-      return { ok: false, error: 'Invalid admin email or password.' };
+      return {
+        ok: false,
+        error: 'Authentication service is unavailable. Ensure the backend server is running.',
+      };
     }
   };
 
   const logoutAdmin = () => {
     setAdminSession(null);
-    setAdminToken(null);
     try {
       window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
-      window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
     } catch {
       // ignore
     }
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
   };
 
   // --- Dealer Account Auth & Portal API ---
@@ -312,6 +381,7 @@ export function StoreProvider({ children }) {
       const res = await fetch('/api/dealer/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify({ email: emailInput, password: passwordInput }),
       });
       if (res.status >= 500) {
@@ -326,10 +396,9 @@ export function StoreProvider({ children }) {
         loggedInAt: new Date().toISOString(),
       };
       setDealerSession(session);
-      setDealerToken(data.token);
+      setSessionVerified(true);
       try {
         window.sessionStorage.setItem(DEALER_STORAGE_KEY, JSON.stringify(session));
-        window.sessionStorage.setItem(DEALER_TOKEN_STORAGE_KEY, data.token);
       } catch {
         // ignore
       }
@@ -358,20 +427,19 @@ export function StoreProvider({ children }) {
 
   const logoutDealer = () => {
     setDealerSession(null);
-    setDealerToken(null);
     try {
       window.sessionStorage.removeItem(DEALER_STORAGE_KEY);
-      window.sessionStorage.removeItem(DEALER_TOKEN_STORAGE_KEY);
     } catch {
       // ignore
     }
+    fetch('/api/dealer/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
   };
 
   const fetchDealerOrders = useCallback(async () => {
-    if (!dealerToken) return [];
+    if (!dealerToken || !sessionVerified) return [];
     try {
       const res = await fetch('/api/dealer/orders', {
-        headers: { Authorization: `Bearer ${dealerToken}` },
+        credentials: 'same-origin',
       });
       if (!res.ok) return [];
       const data = await res.json();
@@ -379,7 +447,7 @@ export function StoreProvider({ children }) {
     } catch {
       return [];
     }
-  }, [dealerToken]);
+  }, [dealerToken, sessionVerified]);
 
   const getDealerPrice = useCallback(
     (price) => {
@@ -423,6 +491,85 @@ export function StoreProvider({ children }) {
     });
   };
 
+  // --- Admin Dealer Locator Directory Management ---
+  const fetchAdminDealerLocations = useCallback(async () => {
+    if (adminToken) {
+      try {
+        const data = await adminFetch('/api/admin/dealer-locations');
+        return data.locations || [];
+      } catch {
+        // fall through to store state
+      }
+    }
+    return store.dealerLocations || [];
+  }, [adminToken, adminFetch, store.dealerLocations]);
+
+  const createDealerLocation = async (payload) => {
+    if (adminToken) {
+      try {
+        return await adminFetch('/api/admin/dealer-locations', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      } catch (err) {
+        if (backendConnected) throw err;
+      }
+    }
+    const item = {
+      id: `loc-${Date.now().toString(36)}`,
+      name: String(payload.name || '').trim(),
+      state: String(payload.state || '').trim().toUpperCase(),
+      city: String(payload.city || '').trim(),
+      zip: String(payload.zip || '').trim(),
+      address: String(payload.address || '').trim(),
+      phone: String(payload.phone || '').trim(),
+      brandsCarried: String(payload.brandsCarried || '').trim(),
+      active: payload.active !== false,
+    };
+    setStore((prev) => ({
+      ...prev,
+      dealerLocations: [...(prev.dealerLocations || []), item],
+    }));
+    return { ok: true, id: item.id };
+  };
+
+  const updateDealerLocation = async (id, patch) => {
+    if (adminToken) {
+      try {
+        return await adminFetch(`/api/admin/dealer-locations/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+      } catch (err) {
+        if (backendConnected) throw err;
+      }
+    }
+    setStore((prev) => ({
+      ...prev,
+      dealerLocations: (prev.dealerLocations || []).map((loc) =>
+        loc.id === id ? { ...loc, ...patch } : loc
+      ),
+    }));
+    return { ok: true };
+  };
+
+  const deleteDealerLocation = async (id) => {
+    if (adminToken) {
+      try {
+        return await adminFetch(`/api/admin/dealer-locations/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+        });
+      } catch (err) {
+        if (backendConnected) throw err;
+      }
+    }
+    setStore((prev) => ({
+      ...prev,
+      dealerLocations: (prev.dealerLocations || []).filter((loc) => loc.id !== id),
+    }));
+    return { ok: true };
+  };
+
   // --- Brand CRUD ---
   const addBrand = async (brandData) => {
     const name = brandData.name.trim();
@@ -449,6 +596,7 @@ export function StoreProvider({ children }) {
           accentHex: brandData.accentHex || '#29512F',
           defaultColor: brandData.defaultColor || 'Black',
           tagline: brandData.tagline || `${name} Tractor & Equipment Canopies`,
+          logoUrl: String(brandData.logoUrl || '').trim(),
           showInNav: brandData.showInNav !== false,
         },
       },
@@ -776,6 +924,38 @@ export function StoreProvider({ children }) {
     }));
   };
 
+  const addKitMetadata = async (kitPayload) => {
+    const sku = String(kitPayload.sku || '').trim().toUpperCase();
+    const title = String(kitPayload.title || '').trim();
+    if (!sku || !title) throw new Error('Kit SKU and title are required.');
+    if (adminToken) {
+      return adminFetch('/api/admin/kits', {
+        method: 'POST',
+        body: JSON.stringify({ ...kitPayload, sku, title }),
+      });
+    }
+    setStore((prev) => ({
+      ...prev,
+      kitMetadata: {
+        ...prev.kitMetadata,
+        [sku]: {
+          sku,
+          title,
+          plainDescription: kitPayload.plainDescription || title,
+          topLabel: kitPayload.topLabel || 'Aluminum Top',
+          bracketLabel: kitPayload.bracketLabel || 'Standard ROPS Bracket',
+          image: kitPayload.image || '/assets/images/l-series.jpg',
+          bracketImage: kitPayload.bracketImage || '/assets/images/clamps.jpg',
+          weight: kitPayload.weight || '60 lbs',
+          dimensions: kitPayload.dimensions || '60 × 45 × 3 in',
+          price: Number(kitPayload.price || 0),
+          leadTimeDays: Number(kitPayload.leadTimeDays || 3),
+        },
+      },
+    }));
+    return { ok: true, sku };
+  };
+
   const updateKitMetadata = async (sku, patch) => {
     if (adminToken) {
       try {
@@ -798,6 +978,21 @@ export function StoreProvider({ children }) {
         },
       },
     }));
+  };
+
+  const deleteKitMetadata = async (sku, force = false) => {
+    if (adminToken) {
+      return adminFetch(
+        `/api/admin/kits/${encodeURIComponent(sku)}${force ? '?force=1' : ''}`,
+        { method: 'DELETE' }
+      );
+    }
+    setStore((prev) => {
+      const next = { ...prev.kitMetadata };
+      delete next[sku];
+      return { ...prev, kitMetadata: next };
+    });
+    return { ok: true };
   };
 
   // --- Site Settings & Content CRUD ---
@@ -830,6 +1025,12 @@ export function StoreProvider({ children }) {
   const updateAboutParagraphs = (paragraphs) => saveSettings({ aboutParagraphs: paragraphs });
 
   const updateFaqGroups = (groups) => saveSettings({ faqGroups: groups });
+
+  const updateInstallationGuides = (guides) =>
+    saveSettings({ installationGuides: guides });
+
+  const updateTermsSections = (sections) =>
+    saveSettings({ termsSections: sections });
 
   const addTestimonial = async (item) => {
     if (adminToken) {
@@ -922,38 +1123,46 @@ export function StoreProvider({ children }) {
     return { ok: true, id: entry.id };
   };
 
+  const trackEvent = useCallback((eventName, payload = {}) => {
+    if (!eventName || typeof fetch !== 'function') return;
+    try {
+      fetch('/api/analytics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventName, payload }),
+        keepalive: true,
+      }).catch(() => {
+        // telemetry is non-blocking
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const placeOrder = async (orderPayload) => {
     try {
       const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
         body: JSON.stringify(orderPayload),
       });
-      if (res.ok) {
-        setBackendConnected(true);
-        return await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: data.error || `Order failed (${res.status})` };
       }
+      setBackendConnected(true);
+      return data;
     } catch {
-      // fallback
+      return {
+        ok: false,
+        error: 'Unable to reach order checkout service. Please try again.',
+      };
     }
-    const orderId = `TC-${Math.floor(100000 + Math.random() * 900000)}`;
-    setStore((prev) => ({
-      ...prev,
-      submissions: [
-        {
-          id: orderId,
-          type: 'order',
-          createdAt: new Date().toISOString(),
-          ...orderPayload,
-        },
-        ...prev.submissions,
-      ].slice(0, 100),
-    }));
-    return { ok: true, orderId };
   };
 
   const fetchAdminInbox = useCallback(async () => {
-    if (!adminToken) {
+    if (!adminToken || !sessionVerified) {
       return {
         submissions: store.submissions,
         orders: [],
@@ -978,13 +1187,21 @@ export function StoreProvider({ children }) {
         analytics: [],
       };
     }
-  }, [adminToken, adminFetch, store.submissions]);
+  }, [adminToken, sessionVerified, adminFetch, store.submissions]);
 
   const updateSubmissionStatus = async (id, status) => {
     if (!adminToken) return;
     await adminFetch(`/api/admin/submissions/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    });
+  };
+
+  const verifyFitmentFromSubmission = async (id, options = {}) => {
+    if (!adminToken) return null;
+    return adminFetch(`/api/admin/submissions/${encodeURIComponent(id)}/verify-fitment`, {
+      method: 'POST',
+      body: JSON.stringify(options),
     });
   };
 
@@ -1007,6 +1224,75 @@ export function StoreProvider({ children }) {
   };
 
   const exportStoreJson = () => JSON.stringify(store, null, 2);
+
+  const exportBackendJson = async () => {
+    if (adminToken) {
+      try {
+        const snapshot = await adminFetch('/api/admin/export');
+        return JSON.stringify(snapshot, null, 2);
+      } catch {
+        // fallback to local store snapshot
+      }
+    }
+    return JSON.stringify(store, null, 2);
+  };
+
+  const fetchFitmentQuery = useCallback(async (params = {}) => {
+    try {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== '' && v !== 'All') {
+          qs.set(k, String(v).trim());
+        }
+      });
+      const res = await fetch(`/api/fitment${qs.toString() ? `?${qs.toString()}` : ''}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const fetchSeriesDetail = useCallback(async (slug) => {
+    if (!slug) return null;
+    try {
+      const res = await fetch(`/api/series/${encodeURIComponent(slug)}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const fetchModelDetail = useCallback(async (slug) => {
+    if (!slug) return null;
+    try {
+      const res = await fetch(`/api/models/${encodeURIComponent(slug)}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const fetchDealerLocationsQuery = useCallback(async (params = {}) => {
+    try {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && String(v).trim() !== '' && v !== 'ALL') {
+          qs.set(k, String(v).trim());
+        }
+      });
+      const res = await fetch(
+        `/api/dealer-locations${qs.toString() ? `?${qs.toString()}` : ''}`
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.locations || [];
+    } catch {
+      return null;
+    }
+  }, []);
 
   const importStoreJson = (jsonText) => {
     const parsed = JSON.parse(jsonText);
@@ -1083,8 +1369,10 @@ export function StoreProvider({ children }) {
   const value = {
     ...store,
     backendConnected,
+    refreshStorefront,
     navItems,
     adminSession,
+    sessionVerified,
     loginAdmin,
     logoutAdmin,
     dealerSession,
@@ -1097,6 +1385,10 @@ export function StoreProvider({ children }) {
     createAdminDealer,
     updateAdminDealer,
     deleteAdminDealer,
+    fetchAdminDealerLocations,
+    createDealerLocation,
+    updateDealerLocation,
+    deleteDealerLocation,
     addBrand,
     updateBrand,
     deleteBrand,
@@ -1109,21 +1401,32 @@ export function StoreProvider({ children }) {
     addFitmentRow,
     updateFitmentRow,
     deleteFitmentRow,
+    addKitMetadata,
     updateKitMetadata,
+    deleteKitMetadata,
     updateCompanyInfo,
     updateHeroSlides,
     updateAboutParagraphs,
     addTestimonial,
     deleteTestimonial,
     updateFaqGroups,
+    updateInstallationGuides,
+    updateTermsSections,
     submitFitmentVerification,
     recordSubmission,
+    trackEvent,
     placeOrder,
     fetchAdminInbox,
     updateSubmissionStatus,
+    verifyFitmentFromSubmission,
     resetStoreToDefaults,
     exportStoreJson,
+    exportBackendJson,
     importStoreJson,
+    fetchFitmentQuery,
+    fetchSeriesDetail,
+    fetchModelDetail,
+    fetchDealerLocationsQuery,
     getYearsForBrand,
     getSeriesForBrand,
     getModelsForSelection,
