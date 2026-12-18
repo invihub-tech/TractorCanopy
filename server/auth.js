@@ -15,11 +15,43 @@ export function loadEnvIfPresent(rootDir = process.cwd()) {
 
 loadEnvIfPresent();
 
+const FALLBACK_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+const INSECURE_SECRETS = new Set([
+  '',
+  'change-me-random-secret',
+  'tractorcanopz-local-dev-secret-change-in-prod-2026',
+]);
+const INSECURE_PASSWORDS = new Set([
+  '',
+  'change-me-strong-password',
+]);
+
+export function assertProductionSecrets() {
+  if (process.env.NODE_ENV !== 'production') return;
+  const secret = String(process.env.JWT_SECRET || '').trim();
+  const adminEmail = String(process.env.ADMIN_EMAIL || '').trim();
+  const adminPassword = String(process.env.ADMIN_PASSWORD || '');
+  if (!secret || INSECURE_SECRETS.has(secret) || secret.length < 32) {
+    throw new Error(
+      'FATAL: In production, JWT_SECRET must be configured with a strong random secret (32+ chars).'
+    );
+  }
+  if (!adminEmail || !adminPassword || INSECURE_PASSWORDS.has(adminPassword) || adminPassword.length < 10) {
+    throw new Error(
+      'FATAL: In production, ADMIN_EMAIL and a strong ADMIN_PASSWORD (10+ chars) must be configured.'
+    );
+  }
+}
+
 function getSecret() {
-  return (
-    process.env.JWT_SECRET ||
-    'tractorcanopz-local-dev-secret-change-in-prod-2026'
-  );
+  const configured = String(process.env.JWT_SECRET || '').trim();
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || INSECURE_SECRETS.has(configured)) {
+      throw new Error('JWT_SECRET is missing or insecure in production.');
+    }
+    return configured;
+  }
+  return configured || FALLBACK_EPHEMERAL_SECRET;
 }
 
 function base64UrlEncode(input) {
@@ -37,26 +69,22 @@ function base64UrlDecode(str) {
 }
 
 function timingSafeStrEqual(a, b) {
-  const bufA = Buffer.from(String(a));
-  const bufB = Buffer.from(String(b));
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const hashA = crypto.createHash('sha256').update(String(a)).digest();
+  const hashB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
 }
 
 export function verifyAdminCredentials(emailInput, passwordInput) {
-  const envEmail = (
-    process.env.ADMIN_EMAIL ||
-    process.env.VITE_ADMIN_EMAIL ||
-    'admin@tractorcanopz.com'
-  ).trim();
-  const envPassword =
-    process.env.ADMIN_PASSWORD ||
-    process.env.VITE_ADMIN_PASSWORD ||
-    'TractorAdmin!2026';
-  const envName =
-    process.env.ADMIN_NAME ||
-    process.env.VITE_ADMIN_NAME ||
-    'Tractorcanopz Admin';
+  const envEmail = String(process.env.ADMIN_EMAIL || '').trim();
+  const envPassword = String(process.env.ADMIN_PASSWORD || '');
+  const envName = String(process.env.ADMIN_NAME || 'Tractorcanopz Admin').trim();
+
+  if (!envEmail || !envPassword) {
+    return {
+      ok: false,
+      error: 'Administrator credentials are not configured on the server.',
+    };
+  }
 
   const normalizedInputEmail = String(emailInput || '').trim().toLowerCase();
   const normalizedEnvEmail = envEmail.toLowerCase();
@@ -124,12 +152,60 @@ export function verifyToken(token) {
   }
 }
 
-export function requireAdmin(req) {
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    return { ok: false, error: 'Missing Bearer token.' };
+export function parseCookies(req) {
+  const header = String(req?.headers?.cookie || '');
+  const out = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
   }
-  const token = authHeader.slice(7).trim();
+  return out;
+}
+
+export function buildAuthCookie(name, token, req, maxAgeSeconds = 60 * 60 * 24) {
+  const isHttps = Boolean(
+    req?.socket?.encrypted ||
+      String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https'
+  );
+  const parts = [
+    `${name}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function clearAuthCookie(name, req) {
+  return buildAuthCookie(name, '', req, 0);
+}
+
+function extractToken(req, cookieName) {
+  const authHeader = req?.headers?.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookies = parseCookies(req);
+  return cookies[cookieName] || '';
+}
+
+export function requireAdmin(req) {
+  const token = extractToken(req, 'tc_admin_token');
+  if (!token) {
+    return { ok: false, error: 'Missing admin authentication token.' };
+  }
   const payload = verifyToken(token);
   if (!payload || payload.role !== 'admin') {
     return { ok: false, error: 'Invalid or expired admin token.' };
@@ -138,11 +214,10 @@ export function requireAdmin(req) {
 }
 
 export function requireDealer(req) {
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    return { ok: false, error: 'Missing Bearer token.' };
+  const token = extractToken(req, 'tc_dealer_token');
+  if (!token) {
+    return { ok: false, error: 'Missing dealer authentication token.' };
   }
-  const token = authHeader.slice(7).trim();
   const payload = verifyToken(token);
   if (!payload || payload.role !== 'dealer') {
     return { ok: false, error: 'Invalid or expired dealer token.' };

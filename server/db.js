@@ -230,6 +230,21 @@ export function initSchema() {
       status TEXT NOT NULL DEFAULT 'active',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS dealer_locations (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      zip TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      brands_carried TEXT NOT NULL DEFAULT '',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_dealer_locations_state_zip ON dealer_locations(state, zip);
   `);
 
   // Safe idempotent column migrations for existing tractorcanopz.db files
@@ -250,6 +265,13 @@ export function initSchema() {
     if (!productCols.has(col)) {
       db.exec(`ALTER TABLE products ADD COLUMN ${col} ${def};`);
     }
+  }
+
+  const brandCols = new Set(
+    db.prepare('PRAGMA table_info(brands)').all().map((c) => c.name)
+  );
+  if (!brandCols.has('logo_url')) {
+    db.exec("ALTER TABLE brands ADD COLUMN logo_url TEXT NOT NULL DEFAULT '';");
   }
 }
 
@@ -278,6 +300,34 @@ export function seedDatabase({ force = false } = {}) {
       'active',
       new Date().toISOString()
     );
+  }
+
+  // Always ensure authorized dealer locator entries exist when table is empty
+  const locCount = db.prepare('SELECT COUNT(*) AS cnt FROM dealer_locations').get().cnt;
+  if (locCount === 0 || force) {
+    if (force) {
+      db.exec('DELETE FROM dealer_locations;');
+    }
+    const insertLocation = db.prepare(`
+      INSERT OR REPLACE INTO dealer_locations (
+        id, name, state, city, zip, address, phone, brands_carried, active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const nowIso = new Date().toISOString();
+    (STATIC_DEFAULTS.DEALER_LOCATIONS || []).forEach((loc) => {
+      insertLocation.run(
+        loc.id,
+        loc.name,
+        loc.state || '',
+        loc.city || '',
+        loc.zip || '',
+        loc.address || '',
+        loc.phone || '',
+        loc.brandsCarried || '',
+        loc.active === false ? 0 : 1,
+        nowIso
+      );
+    });
   }
 
   const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM brands').get();
@@ -548,6 +598,7 @@ export function getStorefrontSnapshot() {
       accentHex: b.accent_hex,
       defaultColor: b.default_color,
       tagline: b.tagline,
+      logoUrl: b.logo_url || '',
       showInNav: Boolean(b.show_in_nav),
     };
     brandOrder.push(b.name);
@@ -667,6 +718,16 @@ export function getStorefrontSnapshot() {
       faqs: parseJsonSafe(mp.faqs_json, []),
     }));
 
+  const dealerLocations = db
+    .prepare(
+      'SELECT id, name, state, city, zip, address, phone, brands_carried AS brandsCarried, active, created_at AS createdAt FROM dealer_locations WHERE active = 1 ORDER BY state ASC, city ASC, name ASC'
+    )
+    .all()
+    .map((loc) => ({
+      ...loc,
+      active: Boolean(loc.active),
+    }));
+
   return {
     companyInfo: {
       ...STATIC_DEFAULTS.COMPANY_INFO,
@@ -687,5 +748,6 @@ export function getStorefrontSnapshot() {
     components,
     seriesPages,
     modelPages,
+    dealerLocations,
   };
 }

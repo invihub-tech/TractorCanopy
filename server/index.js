@@ -13,8 +13,11 @@ import {
   setSetting,
 } from './db.js';
 import {
+  buildAuthCookie,
+  clearAuthCookie,
   hashPassword,
   loadEnvIfPresent,
+  assertProductionSecrets,
   requireAdmin,
   requireDealer,
   signToken,
@@ -47,31 +50,193 @@ const MIME_TYPES = {
   '.heic': 'image/heic',
 };
 
-function sendJson(res, status, data) {
+const UPLOAD_MIME_EXT = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+};
+
+const UPLOAD_SERVE_MIME = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+};
+
+const DEFAULT_BODY_MAX_BYTES = 2 * 1024 * 1024;
+const PUBLIC_SUBMISSION_MAX_BYTES = 5 * 1024 * 1024;
+const ADMIN_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_UPLOAD_PHOTO_BYTES = 4 * 1024 * 1024;
+const MAX_ANALYTICS_PAYLOAD_BYTES = 2048;
+
+const ALLOWED_ANALYTICS_EVENTS = new Set([
+  'selector_view',
+  'selector_brand_selected',
+  'selector_year_selected',
+  'selector_model_selected',
+  'selector_result_shown',
+  'selector_add_to_cart',
+  'selector_verify_first',
+  'fitment_form_submit',
+  'search_query',
+  'product_view',
+  'add_to_cart',
+  'checkout_started',
+  'page_view',
+  'newsletter_signup',
+]);
+
+const BASE_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+function getAllowedOrigin(req) {
+  const origin = String(req?.headers?.origin || '').trim();
+  if (!origin) return null;
+  const envOrigins = String(process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (envOrigins.includes(origin)) return origin;
+  const host = String(req?.headers?.host || '').trim();
+  if (host && (origin === `http://${host}` || origin === `https://${host}`)) {
+    return origin;
+  }
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return origin;
+  }
+  return null;
+}
+
+function getCorsHeaders(req) {
+  const allowed = getAllowedOrigin(req);
+  if (!allowed) return { Vary: 'Origin' };
+  return {
+    'Access-Control-Allow-Origin': allowed,
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    Vary: 'Origin',
+  };
+}
+
+function sanitizeSafeUrl(raw, { allowRelative = false, httpsOnly = false } = {}) {
+  if (raw === undefined || raw === null) return '';
+  const text = String(raw).trim();
+  if (!text) return '';
+  if (text.length > 2048 || /[\s\\<>]/.test(text)) return null;
+  if (allowRelative && text.startsWith('/')) {
+    if (text.startsWith('//') || text.includes('..')) return null;
+    return text;
+  }
+  try {
+    const parsed = new URL(text);
+    if (httpsOnly && parsed.protocol !== 'https:') return null;
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function resolveSafeImageValue(raw, fallback = '') {
+  if (raw === undefined || raw === null) return fallback;
+  const text = String(raw).trim();
+  if (!text) return '';
+  if (text.startsWith('data:')) {
+    const uploaded = saveBase64Upload(text);
+    if (!uploaded) {
+      const err = new Error('Invalid image upload. Only JPG, PNG, and WebP images up to 4MB are supported.');
+      err.statusCode = 400;
+      throw err;
+    }
+    return uploaded;
+  }
+  const safe = sanitizeSafeUrl(text, { allowRelative: true, httpsOnly: false });
+  if (safe === null) {
+    const err = new Error('Invalid image URL or path.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return safe;
+}
+
+const rateLimitBuckets = new Map();
+
+function getClientIp(req) {
+  return String(req.socket?.remoteAddress || 'unknown');
+}
+
+function checkRateLimit(bucketKey, maxAttempts, windowMs) {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  if (rateLimitBuckets.size > 5000) {
+    for (const [key, timestamps] of rateLimitBuckets.entries()) {
+      const kept = timestamps.filter((t) => t > cutoff);
+      if (kept.length === 0) rateLimitBuckets.delete(key);
+      else rateLimitBuckets.set(key, kept);
+    }
+  }
+  const existing = (rateLimitBuckets.get(bucketKey) || []).filter((t) => t > cutoff);
+  if (existing.length >= maxAttempts) {
+    const oldest = existing[0];
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    rateLimitBuckets.set(bucketKey, existing);
+    return { allowed: false, retryAfterSec };
+  }
+  existing.push(now);
+  rateLimitBuckets.set(bucketKey, existing);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function maskStreetAddress(rawAddress) {
+  const text = String(rawAddress || '').trim();
+  if (!text) return '';
+  return '•••• (Street address masked for privacy)';
+}
+
+function sendJson(res, status, data, extraHeaders = {}) {
   const payload = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    ...BASE_SECURITY_HEADERS,
+    ...(res._corsHeaders || {}),
+    ...extraHeaders,
   });
   res.end(payload);
+  return true;
 }
 
-function readBody(req, maxBytes = 25 * 1024 * 1024) {
+function readBody(req, maxBytes = DEFAULT_BODY_MAX_BYTES) {
   return new Promise((resolve, reject) => {
+    const contentLength = Number(req.headers['content-length'] || 0);
+    if (contentLength > maxBytes) {
+      req.resume();
+      reject(new Error('Payload too large'));
+      return;
+    }
     const chunks = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        req.resume();
         reject(new Error('Payload too large'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString('utf8');
       if (!raw) {
         resolve({});
@@ -83,136 +248,261 @@ function readBody(req, maxBytes = 25 * 1024 * 1024) {
         reject(new Error('Invalid JSON body'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
-function saveBase64Upload(dataUrl, fallbackName = 'upload.jpg') {
+function hasValidRasterSignature(mime, buf) {
+  if (!buf || buf.length < 12) return false;
+  if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === 'image/png') {
+    return (
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47
+    );
+  }
+  if (mime === 'image/webp') {
+    return (
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+function saveBase64Upload(dataUrl) {
   if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
     return null;
   }
-  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/i);
   if (!match) return null;
-  const mime = match[1];
-  const base64Data = match[2];
-  const extMap = {
-    'image/jpeg': '.jpg',
-    'image/jpg': '.jpg',
-    'image/png': '.png',
-    'image/webp': '.webp',
-    'image/heic': '.heic',
-  };
-  const ext = extMap[mime] || path.extname(fallbackName) || '.jpg';
-  const safeName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+  const mime = match[1].trim().toLowerCase();
+  const ext = UPLOAD_MIME_EXT[mime];
+  // Strictly allowlist raster image MIME types; never fall back to client filename extension
+  if (!ext) return null;
+
+  const buf = Buffer.from(match[2], 'base64');
+  if (buf.length === 0 || buf.length > MAX_UPLOAD_PHOTO_BYTES) {
+    return null;
+  }
+  if (!hasValidRasterSignature(mime, buf)) {
+    return null;
+  }
+
+  const safeName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
   const target = path.join(UPLOADS_DIR, safeName);
-  fs.writeFileSync(target, Buffer.from(base64Data, 'base64'));
+  fs.writeFileSync(target, buf);
   return `/uploads/${safeName}`;
 }
 
-function serveStaticFile(res, filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  const mime = MIME_TYPES[ext] || 'application/octet-stream';
-  res.writeHead(200, { 'Content-Type': mime });
-  fs.createReadStream(filePath).pipe(res);
+function savePhotoList(rawPhotos) {
+  const saved = [];
+  if (!Array.isArray(rawPhotos)) return saved;
+  for (const item of rawPhotos.slice(0, 3)) {
+    if (typeof item === 'object' && item?.dataUrl) {
+      const savedUrl = saveBase64Upload(item.dataUrl);
+      if (savedUrl) {
+        const cleanName = path.basename(String(item.name || 'photo.jpg')).slice(0, 80);
+        saved.push({ name: cleanName, url: savedUrl });
+      }
+    } else if (typeof item === 'string' && item.trim()) {
+      const safeRef = item.trim();
+      const validUploadRef = /^\/uploads\/[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(safeRef);
+      saved.push({ name: path.basename(safeRef).slice(0, 80), url: validUploadRef ? safeRef : null });
+    }
+  }
+  return saved;
 }
 
-export function createServer() {
-  initSchema();
-  seedDatabase();
+function serveStaticFile(res, filePath, options = {}) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (options.uploadsOnly) {
+    const uploadMime = UPLOAD_SERVE_MIME[ext];
+    if (!uploadMime) {
+      return sendJson(res, 403, { error: 'Unsupported upload file type' });
+    }
+    res.writeHead(200, {
+      'Content-Type': uploadMime,
+      ...BASE_SECURITY_HEADERS,
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'public, max-age=86400',
+    });
+    fs.createReadStream(filePath).pipe(res);
+    return true;
+  }
 
-  return http.createServer(async (req, res) => {
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      });
+  const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': mime,
+    ...BASE_SECURITY_HEADERS,
+  });
+  fs.createReadStream(filePath).pipe(res);
+  return true;
+}
+
+function matchSingleParam(rawPathname, prefix) {
+  if (!rawPathname.startsWith(prefix)) return null;
+  const rawParam = rawPathname.slice(prefix.length);
+  if (!rawParam || rawParam.includes('/')) return null;
+  try {
+    const decoded = decodeURIComponent(rawParam);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return undefined;
+  }
+}
+
+function matchNestedAction(rawPathname, prefix, suffix) {
+  if (!rawPathname.startsWith(prefix) || !rawPathname.endsWith(suffix)) return null;
+  const rawParam = rawPathname.slice(prefix.length, rawPathname.length - suffix.length);
+  if (!rawParam || rawParam.includes('/')) return null;
+  try {
+    const decoded = decodeURIComponent(rawParam);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return undefined;
+  }
+}
+
+async function handleApiAndUploads(req, res) {
+  res._corsHeaders = getCorsHeaders(req);
+
+  if (req.method === 'OPTIONS') {
+    const allowed = getAllowedOrigin(req);
+    if (!allowed && req.headers.origin) {
+      res.writeHead(403, { ...BASE_SECURITY_HEADERS, Vary: 'Origin' });
       res.end();
-      return;
+      return true;
+    }
+    res.writeHead(204, {
+      ...BASE_SECURITY_HEADERS,
+      ...res._corsHeaders,
+    });
+    res.end();
+    return true;
+  }
+
+  let parsedUrl;
+  let rawPathname;
+  let pathname;
+  try {
+    parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
+    rawPathname = parsedUrl.pathname;
+    pathname = decodeURIComponent(rawPathname);
+  } catch {
+    sendJson(res, 400, { error: 'Malformed URL path' });
+    return true;
+  }
+
+  if (!rawPathname.startsWith('/api/') && !rawPathname.startsWith('/uploads/')) {
+    return false;
+  }
+
+  try {
+    // --- PUBLIC API ---
+    if (req.method === 'GET' && pathname === '/api/health') {
+      const counts = {
+        brands: db.prepare('SELECT COUNT(*) AS c FROM brands').get().c,
+        categories: db.prepare('SELECT COUNT(*) AS c FROM categories').get().c,
+        products: db.prepare('SELECT COUNT(*) AS c FROM products').get().c,
+        fitmentRows: db.prepare('SELECT COUNT(*) AS c FROM fitment_rows').get().c,
+        seriesPages: db.prepare('SELECT COUNT(*) AS c FROM series_pages').get().c,
+        modelPages: db.prepare('SELECT COUNT(*) AS c FROM model_pages').get().c,
+        orders: db.prepare('SELECT COUNT(*) AS c FROM orders').get().c,
+        submissions: db.prepare('SELECT COUNT(*) AS c FROM submissions').get().c,
+      };
+      sendJson(res, 200, { ok: true, db: 'sqlite', counts });
+      return true;
     }
 
-    const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
-    const pathname = decodeURIComponent(parsedUrl.pathname);
+    if (req.method === 'GET' && pathname === '/api/storefront') {
+      sendJson(res, 200, getStorefrontSnapshot());
+      return true;
+    }
 
-    try {
-      // --- PUBLIC API ---
-      if (req.method === 'GET' && pathname === '/api/health') {
-        const counts = {
-          brands: db.prepare('SELECT COUNT(*) AS c FROM brands').get().c,
-          categories: db.prepare('SELECT COUNT(*) AS c FROM categories').get().c,
-          products: db.prepare('SELECT COUNT(*) AS c FROM products').get().c,
-          fitmentRows: db.prepare('SELECT COUNT(*) AS c FROM fitment_rows').get().c,
-          seriesPages: db.prepare('SELECT COUNT(*) AS c FROM series_pages').get().c,
-          modelPages: db.prepare('SELECT COUNT(*) AS c FROM model_pages').get().c,
-          orders: db.prepare('SELECT COUNT(*) AS c FROM orders').get().c,
-          submissions: db.prepare('SELECT COUNT(*) AS c FROM submissions').get().c,
-        };
-        return sendJson(res, 200, { ok: true, db: 'sqlite', counts });
+    if (req.method === 'GET' && pathname === '/api/fitment') {
+      const brand = parsedUrl.searchParams.get('brand');
+      const series = parsedUrl.searchParams.get('series');
+      const year = parsedUrl.searchParams.get('year');
+      const model = parsedUrl.searchParams.get('model');
+      const verified = parsedUrl.searchParams.get('verified');
+
+      let rows = db.prepare('SELECT * FROM fitment_rows ORDER BY rowid ASC').all();
+      if (brand) rows = rows.filter((r) => r.brand.toLowerCase() === brand.toLowerCase());
+      if (series) rows = rows.filter((r) => r.series.toLowerCase() === series.toLowerCase());
+      if (model) rows = rows.filter((r) => r.model.toLowerCase().includes(model.toLowerCase()));
+      if (verified) rows = rows.filter((r) => r.fitment_verified === verified);
+      if (year) rows = rows.filter((r) => rowMatchesYear(r, year));
+      sendJson(res, 200, { count: rows.length, rows });
+      return true;
+    }
+
+    if (req.method === 'GET' && rawPathname.startsWith('/api/series/')) {
+      const slug = matchSingleParam(rawPathname, '/api/series/');
+      if (slug === undefined || slug === null) {
+        sendJson(res, 400, { error: 'Valid series slug is required' });
+        return true;
       }
-
-      if (req.method === 'GET' && pathname === '/api/storefront') {
-        return sendJson(res, 200, getStorefrontSnapshot());
+      const sp = db.prepare('SELECT * FROM series_pages WHERE slug = ?').get(slug);
+      if (!sp) {
+        sendJson(res, 404, { error: 'Series page not found' });
+        return true;
       }
+      const rows = db
+        .prepare('SELECT * FROM fitment_rows WHERE brand = ? AND series = ?')
+        .all(sp.brand, sp.series);
+      sendJson(res, 200, {
+        ...sp,
+        seoTitle: sp.seo_title,
+        metaDescription: sp.meta_description,
+        whyCopy: sp.why_copy,
+        doesNotFit: sp.does_not_fit,
+        priorityTier: sp.priority_tier,
+        faqs: JSON.parse(sp.faqs_json || '[]'),
+        models: rows,
+      });
+      return true;
+    }
 
-      if (req.method === 'GET' && pathname === '/api/fitment') {
-        const brand = parsedUrl.searchParams.get('brand');
-        const series = parsedUrl.searchParams.get('series');
-        const year = parsedUrl.searchParams.get('year');
-        const model = parsedUrl.searchParams.get('model');
-        const verified = parsedUrl.searchParams.get('verified');
-
-        let rows = db.prepare('SELECT * FROM fitment_rows ORDER BY rowid ASC').all();
-        if (brand) rows = rows.filter((r) => r.brand.toLowerCase() === brand.toLowerCase());
-        if (series) rows = rows.filter((r) => r.series.toLowerCase() === series.toLowerCase());
-        if (model) rows = rows.filter((r) => r.model.toLowerCase().includes(model.toLowerCase()));
-        if (verified) rows = rows.filter((r) => r.fitment_verified === verified);
-        if (year) rows = rows.filter((r) => rowMatchesYear(r, year));
-        return sendJson(res, 200, { count: rows.length, rows });
+    if (req.method === 'GET' && rawPathname.startsWith('/api/models/')) {
+      const slug = matchSingleParam(rawPathname, '/api/models/');
+      if (slug === undefined || slug === null) {
+        sendJson(res, 400, { error: 'Valid model slug is required' });
+        return true;
       }
-
-      if (req.method === 'GET' && pathname.startsWith('/api/series/')) {
-        const slug = pathname.replace('/api/series/', '');
-        const sp = db.prepare('SELECT * FROM series_pages WHERE slug = ?').get(slug);
-        if (!sp) return sendJson(res, 404, { error: 'Series page not found' });
-        const rows = db
-          .prepare('SELECT * FROM fitment_rows WHERE brand = ? AND series = ?')
-          .all(sp.brand, sp.series);
-        return sendJson(res, 200, {
-          ...sp,
-          faqs: JSON.parse(sp.faqs_json || '[]'),
-          models: rows,
-        });
+      const mp = db.prepare('SELECT * FROM model_pages WHERE slug = ?').get(slug);
+      if (!mp) {
+        sendJson(res, 404, { error: 'Model page not found' });
+        return true;
       }
-
-      if (req.method === 'GET' && pathname.startsWith('/api/models/')) {
-        const slug = pathname.replace('/api/models/', '');
-        const mp = db.prepare('SELECT * FROM model_pages WHERE slug = ?').get(slug);
-        if (!mp) return sendJson(res, 404, { error: 'Model page not found' });
-        return sendJson(res, 200, {
-          ...mp,
-          specs: JSON.parse(mp.specs_json || '[]'),
-          boxItems: JSON.parse(mp.box_items_json || '[]'),
-          faqs: JSON.parse(mp.faqs_json || '[]'),
-        });
-      }
+      sendJson(res, 200, {
+        ...mp,
+        ropsLabel: mp.rops_label,
+        seoTitle: mp.seo_title,
+        metaDescription: mp.meta_description,
+        heroCopy: mp.hero_copy,
+        specs: JSON.parse(mp.specs_json || '[]'),
+        boxItems: JSON.parse(mp.box_items_json || '[]'),
+        faqs: JSON.parse(mp.faqs_json || '[]'),
+      });
+      return true;
+    }
 
       if (req.method === 'POST' && pathname === '/api/fitment/verify') {
-        const body = await readBody(req);
+        const body = await readBody(req, PUBLIC_SUBMISSION_MAX_BYTES);
         if (!body.name || !body.email) {
           return sendJson(res, 400, { error: 'Name and email are required.' });
         }
 
-        const savedPhotos = [];
-        if (Array.isArray(body.photos)) {
-          for (const item of body.photos.slice(0, 3)) {
-            if (typeof item === 'object' && item?.dataUrl) {
-              const savedUrl = saveBase64Upload(item.dataUrl, item.name);
-              if (savedUrl) savedPhotos.push({ name: item.name || 'rops.jpg', url: savedUrl });
-            } else if (typeof item === 'string') {
-              savedPhotos.push({ name: item, url: null });
-            }
-          }
-        }
+        const savedPhotos = savePhotoList(body.photos);
 
         const id = `sub-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
         const createdAt = new Date().toISOString();
@@ -240,8 +530,34 @@ export function createServer() {
         return sendJson(res, 201, { ok: true, id, photos: savedPhotos, createdAt });
       }
 
+      if (req.method === 'GET' && pathname === '/api/dealer-locations') {
+        const stateFilter = String(parsedUrl.searchParams.get('state') || '').trim().toUpperCase();
+        const zipFilter = String(parsedUrl.searchParams.get('zip') || '').trim();
+        const brandFilter = String(parsedUrl.searchParams.get('brand') || '').trim().toLowerCase();
+        const queryFilter = String(parsedUrl.searchParams.get('q') || '').trim().toLowerCase();
+
+        const rows = db
+          .prepare(
+            'SELECT id, name, state, city, zip, address, phone, brands_carried AS brandsCarried, active, created_at AS createdAt FROM dealer_locations WHERE active = 1 ORDER BY state ASC, city ASC, name ASC'
+          )
+          .all()
+          .map((loc) => ({ ...loc, active: Boolean(loc.active) }))
+          .filter((loc) => {
+            if (stateFilter && loc.state.toUpperCase() !== stateFilter) return false;
+            if (zipFilter && !loc.zip.startsWith(zipFilter)) return false;
+            if (brandFilter && !loc.brandsCarried.toLowerCase().includes(brandFilter)) return false;
+            if (queryFilter) {
+              const hay = `${loc.name} ${loc.city} ${loc.state} ${loc.zip} ${loc.brandsCarried}`.toLowerCase();
+              if (!hay.includes(queryFilter)) return false;
+            }
+            return true;
+          });
+        return sendJson(res, 200, { locations: rows });
+      }
+
       if (req.method === 'POST' && pathname === '/api/submissions') {
-        const body = await readBody(req);
+        const body = await readBody(req, PUBLIC_SUBMISSION_MAX_BYTES);
+        const savedPhotos = savePhotoList(body.photos);
         const id = `sub-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
         const createdAt = new Date().toISOString();
         db.prepare(`
@@ -259,28 +575,217 @@ export function createServer() {
           String(body.model || ''),
           String(body.year || ''),
           String(body.serialNumber || ''),
-          String(body.message || body.notes || ''),
-          '[]',
-          JSON.stringify(body),
+          String(body.message || body.notes || body.quote || ''),
+          JSON.stringify(savedPhotos),
+          JSON.stringify({ ...body, photos: savedPhotos }),
           'new',
           createdAt
         );
-        return sendJson(res, 201, { ok: true, id, createdAt });
+        return sendJson(res, 201, { ok: true, id, photos: savedPhotos, createdAt });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/orders/lookup') {
+        const ip = getClientIp(req);
+        const rl = checkRateLimit(`orders_lookup:${ip}`, 12, 10 * 60 * 1000);
+        if (!rl.allowed) {
+          return sendJson(
+            res,
+            429,
+            {
+              ok: false,
+              error: 'Too many order lookup requests. Please wait before trying again.',
+            },
+            { 'Retry-After': String(rl.retryAfterSec) }
+          );
+        }
+
+        const orderIdQuery = String(parsedUrl.searchParams.get('orderId') || '')
+          .trim()
+          .replace(/^#/, '')
+          .toUpperCase();
+        const emailQuery = String(parsedUrl.searchParams.get('email') || '')
+          .trim()
+          .toLowerCase();
+        if (!orderIdQuery || !emailQuery) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Order ID and Email address are required.',
+          });
+        }
+        const row = db
+          .prepare('SELECT * FROM orders WHERE UPPER(order_id) = ? AND LOWER(email) = ?')
+          .get(orderIdQuery, emailQuery);
+        if (!row) {
+          return sendJson(res, 404, {
+            ok: false,
+            error: 'No order found matching that Order ID and Email address.',
+          });
+        }
+
+        const isAdminViewer = requireAdmin(req).ok;
+        const dealerAuth = requireDealer(req);
+        const isOwningDealer =
+          dealerAuth.ok &&
+          String(dealerAuth.session.email || '').toLowerCase() ===
+            String(row.email || '').toLowerCase();
+
+        const rawAddr = JSON.parse(row.shipping_address_json || '{}');
+        const shippingAddress =
+          isAdminViewer || isOwningDealer
+            ? rawAddr
+            : {
+                address: maskStreetAddress(rawAddr.address),
+                city: rawAddr.city || '',
+                state: rawAddr.state || '',
+                zip: rawAddr.zip || '',
+                masked: true,
+              };
+
+        return sendJson(res, 200, {
+          ok: true,
+          order: {
+            orderId: row.order_id,
+            customerName: row.customer_name,
+            email: row.email,
+            status: row.status,
+            subtotal: row.subtotal,
+            shipping: row.shipping,
+            tax: row.tax,
+            total: row.total,
+            orderNote: row.order_note || '',
+            shippingAddress,
+            items: JSON.parse(row.items_json || '[]'),
+            createdAt: row.created_at,
+          },
+        });
       }
 
       if (req.method === 'POST' && pathname === '/api/orders') {
         const body = await readBody(req);
         if (!body.email || !body.firstName || !body.address || !Array.isArray(body.items) || body.items.length === 0) {
-          return sendJson(res, 400, { error: 'Missing required customer or cart items.' });
+          return sendJson(res, 400, { ok: false, error: 'Missing required customer or cart items.' });
         }
-        const subtotal = body.items.reduce(
-          (sum, item) => sum + Number(item.unitPrice || 0) * Number(item.quantity || 1),
-          0
+
+        // Verify dealer token server-side if present; never trust client-supplied discounts
+        let dealerDiscountPct = 0;
+        if (req.headers.authorization) {
+          const dealerAuth = requireDealer(req);
+          if (!dealerAuth.ok) {
+            return sendJson(res, 401, { ok: false, error: dealerAuth.error });
+          }
+          const dealerRow = db
+            .prepare('SELECT id, discount_percent, status FROM dealers WHERE id = ?')
+            .get(dealerAuth.session.id);
+          if (!dealerRow || dealerRow.status !== 'active') {
+            return sendJson(res, 403, { ok: false, error: 'Active dealer account required for dealer pricing.' });
+          }
+          dealerDiscountPct = Number(dealerRow.discount_percent || 0);
+        }
+
+        const findProductStmt = db.prepare(
+          'SELECT id, name, sku, sale_price, regular_price FROM products WHERE id = ?'
+        );
+        const findFitmentStmt = db.prepare(
+          'SELECT id, brand, model, kit_sku, kit_price FROM fitment_rows WHERE id = ?'
+        );
+        const findKitStmt = db.prepare(
+          'SELECT sku, title, price FROM kits WHERE UPPER(sku) = UPPER(?)'
+        );
+
+        const verifiedItems = [];
+        for (const item of body.items) {
+          const qty = Number(item?.quantity);
+          if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: 'Each item quantity must be a whole number between 1 and 100.',
+            });
+          }
+
+          let basePrice = null;
+          let resolvedName = String(item?.name || '').trim();
+          const rawProductId = String(item?.productId || '').trim();
+          const rawFitmentId = String(item?.fitmentRowId || '').trim();
+          const rawKitSku = String(
+            item?.kitSku ||
+              (rawProductId.includes('--') ? rawProductId.split('--')[0] : rawProductId) ||
+              ''
+          ).trim();
+
+          // 1. Direct fitment row price (if provided)
+          if (rawFitmentId) {
+            const fitRow = findFitmentStmt.get(rawFitmentId);
+            if (fitRow) {
+              const kitRow = findKitStmt.get(fitRow.kit_sku);
+              const candidate =
+                Number(fitRow.kit_price) > 0
+                  ? Number(fitRow.kit_price)
+                  : Number(kitRow?.price || 0);
+              if (candidate > 0) {
+                basePrice = candidate;
+                if (!resolvedName) {
+                  resolvedName = kitRow?.title || `${fitRow.brand} ${fitRow.model} Canopy Kit`;
+                }
+              }
+            }
+          }
+
+          // 2. Catalog product lookup
+          if (basePrice === null && rawProductId) {
+            const prod = findProductStmt.get(rawProductId);
+            if (prod) {
+              const pPrice = prod.sale_price !== null ? prod.sale_price : prod.regular_price;
+              if (pPrice === null || Number(pPrice) <= 0) {
+                return sendJson(res, 400, {
+                  ok: false,
+                  error: `"${prod.name}" requires a quote and cannot be checked out directly.`,
+                });
+              }
+              basePrice = Number(pPrice);
+              resolvedName = prod.name;
+            }
+          }
+
+          // 3. Kit SKU lookup fallback (covers ShopPage kit add & Selector compound IDs)
+          if (basePrice === null && rawKitSku) {
+            const kit = findKitStmt.get(rawKitSku);
+            if (kit && Number(kit.price) > 0) {
+              basePrice = Number(kit.price);
+              if (!resolvedName) resolvedName = kit.title;
+            }
+          }
+
+          if (basePrice === null || !Number.isFinite(basePrice) || basePrice <= 0) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: `Invalid or unpriced catalog item: "${resolvedName || rawProductId || 'Unknown'}".`,
+            });
+          }
+
+          const unitPrice =
+            dealerDiscountPct > 0
+              ? Number((basePrice * (1 - dealerDiscountPct / 100)).toFixed(2))
+              : Number(basePrice.toFixed(2));
+
+          verifiedItems.push({
+            productId: rawProductId || rawKitSku,
+            kitSku: rawKitSku || null,
+            name: resolvedName,
+            quantity: qty,
+            unitPrice,
+            fitmentContext: item?.fitmentContext ? String(item.fitmentContext) : null,
+          });
+        }
+
+        const subtotal = Number(
+          verifiedItems
+            .reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
+            .toFixed(2)
         );
         const shipping = 100.0;
         const tax = Number((subtotal * 0.06).toFixed(2));
         const total = Number((subtotal + shipping + tax).toFixed(2));
-        const orderId = `TC-${Math.floor(100000 + Math.random() * 900000)}`;
+        const orderId = `TC-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
         const createdAt = new Date().toISOString();
 
         db.prepare(`
@@ -304,7 +809,7 @@ export function createServer() {
           shipping,
           tax,
           total,
-          JSON.stringify(body.items),
+          JSON.stringify(verifiedItems),
           'confirmed',
           createdAt
         );
@@ -320,27 +825,112 @@ export function createServer() {
       }
 
       if (req.method === 'POST' && pathname === '/api/analytics') {
+        const ip = getClientIp(req);
+        const rl = checkRateLimit(`analytics:${ip}`, 60, 60 * 1000);
+        if (!rl.allowed) {
+          return sendJson(
+            res,
+            429,
+            { error: 'Analytics rate limit exceeded.' },
+            { 'Retry-After': String(rl.retryAfterSec) }
+          );
+        }
         const body = await readBody(req);
-        if (!body.eventName) return sendJson(res, 400, { error: 'eventName required' });
+        const eventName = String(body.eventName || '').trim();
+        if (!eventName || !ALLOWED_ANALYTICS_EVENTS.has(eventName)) {
+          return sendJson(res, 400, { error: 'Unsupported analytics event' });
+        }
+        const payloadObj =
+          body.payload && typeof body.payload === 'object' && !Array.isArray(body.payload)
+            ? body.payload
+            : {};
+        const payloadJson = JSON.stringify(payloadObj);
+        if (Buffer.byteLength(payloadJson, 'utf8') > MAX_ANALYTICS_PAYLOAD_BYTES) {
+          return sendJson(res, 413, { error: 'Analytics payload exceeds size limit' });
+        }
         db.prepare(
           'INSERT INTO analytics_events (event_name, payload_json, created_at) VALUES (?, ?, ?)'
-        ).run(
-          String(body.eventName),
-          JSON.stringify(body.payload || {}),
-          new Date().toISOString()
-        );
+        ).run(eventName, payloadJson, new Date().toISOString());
         return sendJson(res, 201, { ok: true });
       }
 
       // --- AUTH ---
+      if (req.method === 'GET' && pathname === '/api/session') {
+        const adminAuth = requireAdmin(req);
+        const dealerAuth = requireDealer(req);
+        let dealerProfile = null;
+        if (dealerAuth.ok) {
+          const dealerRow = db
+            .prepare('SELECT * FROM dealers WHERE id = ?')
+            .get(dealerAuth.session.id);
+          if (dealerRow && dealerRow.status === 'active') {
+            dealerProfile = {
+              id: dealerRow.id,
+              dealershipName: dealerRow.dealership_name,
+              contactName: dealerRow.contact_name,
+              email: dealerRow.email,
+              phone: dealerRow.phone,
+              discountPercent: Number(dealerRow.discount_percent || 20),
+              paymentTerms: dealerRow.payment_terms || 'NET-30',
+              status: dealerRow.status,
+              role: 'dealer',
+            };
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          admin: adminAuth.ok ? adminAuth.session : null,
+          dealer: dealerProfile,
+        });
+      }
+
       if (req.method === 'POST' && pathname === '/api/auth/login') {
+        const ip = getClientIp(req);
+        const ipLimit = checkRateLimit(`admin_login_ip:${ip}`, 10, 15 * 60 * 1000);
+        if (!ipLimit.allowed) {
+          return sendJson(
+            res,
+            429,
+            { ok: false, error: 'Too many sign-in attempts. Try again later.' },
+            { 'Retry-After': String(ipLimit.retryAfterSec) }
+          );
+        }
         const body = await readBody(req);
+        const normalizedEmail = String(body.email || '').trim().toLowerCase();
+        const acctLimit = checkRateLimit(
+          `admin_login_acct:${ip}:${normalizedEmail}`,
+          6,
+          15 * 60 * 1000
+        );
+        if (!acctLimit.allowed) {
+          return sendJson(
+            res,
+            429,
+            { ok: false, error: 'Too many failed attempts for this account. Try again later.' },
+            { 'Retry-After': String(acctLimit.retryAfterSec) }
+          );
+        }
         const check = verifyAdminCredentials(body.email, body.password);
         if (!check.ok) {
           return sendJson(res, 401, { ok: false, error: check.error });
         }
+        rateLimitBuckets.delete(`admin_login_acct:${ip}:${normalizedEmail}`);
         const token = signToken(check.user);
-        return sendJson(res, 200, { ok: true, token, user: check.user });
+        return sendJson(
+          res,
+          200,
+          { ok: true, user: check.user },
+          { 'Set-Cookie': buildAuthCookie('tc_admin_token', token, req) }
+        );
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/logout') {
+        return sendJson(
+          res,
+          200,
+          { ok: true },
+          { 'Set-Cookie': clearAuthCookie('tc_admin_token', req) }
+        );
       }
 
       if (req.method === 'GET' && pathname === '/api/auth/me') {
@@ -351,6 +941,17 @@ export function createServer() {
 
       // --- DEALER AUTH & PORTAL ---
       if (req.method === 'POST' && pathname === '/api/dealer/register') {
+        const ip = getClientIp(req);
+        const rl = checkRateLimit(`dealer_register:${ip}`, 5, 15 * 60 * 1000);
+        if (!rl.allowed) {
+          return sendJson(
+            res,
+            429,
+            { ok: false, error: 'Too many registration requests. Please try again later.' },
+            { 'Retry-After': String(rl.retryAfterSec) }
+          );
+        }
+
         const body = await readBody(req);
         const dealershipName = String(body.dealershipName || '').trim();
         const contactName = String(body.contactName || '').trim();
@@ -358,10 +959,10 @@ export function createServer() {
         const phone = String(body.phone || '').trim();
         const password = String(body.password || '');
 
-        if (!dealershipName || !contactName || !email || password.length < 6) {
+        if (!dealershipName || !contactName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) {
           return sendJson(res, 400, {
             ok: false,
-            error: 'Dealership name, contact name, email, and password (6+ chars) are required.',
+            error: 'Dealership name, contact name, valid email, and password (10+ characters) are required.',
           });
         }
 
@@ -400,9 +1001,33 @@ export function createServer() {
       }
 
       if (req.method === 'POST' && pathname === '/api/dealer/login') {
+        const ip = getClientIp(req);
+        const ipLimit = checkRateLimit(`dealer_login_ip:${ip}`, 12, 15 * 60 * 1000);
+        if (!ipLimit.allowed) {
+          return sendJson(
+            res,
+            429,
+            { ok: false, error: 'Too many dealer sign-in attempts. Please wait and try again.' },
+            { 'Retry-After': String(ipLimit.retryAfterSec) }
+          );
+        }
+
         const body = await readBody(req);
         const email = String(body.email || '').trim().toLowerCase();
         const password = String(body.password || '');
+        const acctLimit = checkRateLimit(
+          `dealer_login_acct:${ip}:${email}`,
+          8,
+          15 * 60 * 1000
+        );
+        if (!acctLimit.allowed) {
+          return sendJson(
+            res,
+            429,
+            { ok: false, error: 'Too many failed dealer sign-in attempts. Please try again later.' },
+            { 'Retry-After': String(acctLimit.retryAfterSec) }
+          );
+        }
         const dealer = db.prepare('SELECT * FROM dealers WHERE email = ?').get(email);
 
         if (!dealer || !verifyPassword(password, dealer.password_hash)) {
@@ -430,7 +1055,21 @@ export function createServer() {
           role: 'dealer',
         };
         const token = signToken(dealerProfile);
-        return sendJson(res, 200, { ok: true, token, dealer: dealerProfile });
+        return sendJson(
+          res,
+          200,
+          { ok: true, dealer: dealerProfile },
+          { 'Set-Cookie': buildAuthCookie('tc_dealer_token', token, req) }
+        );
+      }
+
+      if (req.method === 'POST' && pathname === '/api/dealer/logout') {
+        return sendJson(
+          res,
+          200,
+          { ok: true },
+          { 'Set-Cookie': clearAuthCookie('tc_dealer_token', req) }
+        );
       }
 
       if (req.method === 'GET' && pathname === '/api/dealer/me') {
@@ -482,41 +1121,54 @@ export function createServer() {
           const b = await readBody(req);
           const name = String(b.name || '').trim();
           if (!name) return sendJson(res, 400, { error: 'Brand name required' });
+          const safeLogoUrl = resolveSafeImageValue(b.logoUrl, '');
           const maxOrder = db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM brands').get().m;
           db.prepare(`
-            INSERT OR REPLACE INTO brands (name, slug, accent_hex, default_color, tagline, show_in_nav, sort_order)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT OR REPLACE INTO brands (name, slug, accent_hex, default_color, tagline, logo_url, show_in_nav, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             name,
             slugify(name),
             b.accentHex || '#29512F',
             b.defaultColor || 'Black',
             b.tagline || `${name} Tractor & Equipment Canopies`,
+            safeLogoUrl,
             b.showInNav === false ? 0 : 1,
             maxOrder + 1
           );
           return sendJson(res, 201, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'PUT' && pathname.startsWith('/api/admin/brands/')) {
-          const name = pathname.replace('/api/admin/brands/', '');
+        if (req.method === 'PUT' && rawPathname.startsWith('/api/admin/brands/')) {
+          const name = matchSingleParam(rawPathname, '/api/admin/brands/');
+          if (name === undefined || name === null) {
+            return sendJson(res, 400, { error: 'Valid brand name is required' });
+          }
           const existing = db.prepare('SELECT * FROM brands WHERE name = ?').get(name);
           if (!existing) return sendJson(res, 404, { error: 'Brand not found' });
           const b = await readBody(req);
+          const nextLogoUrl =
+            b.logoUrl !== undefined
+              ? resolveSafeImageValue(b.logoUrl, existing.logo_url || '')
+              : existing.logo_url || '';
           db.prepare(`
-            UPDATE brands SET accent_hex = ?, default_color = ?, tagline = ?, show_in_nav = ? WHERE name = ?
+            UPDATE brands SET accent_hex = ?, default_color = ?, tagline = ?, logo_url = ?, show_in_nav = ? WHERE name = ?
           `).run(
             b.accentHex ?? existing.accent_hex,
             b.defaultColor ?? existing.default_color,
             b.tagline ?? existing.tagline,
+            nextLogoUrl,
             b.showInNav === undefined ? existing.show_in_nav : b.showInNav ? 1 : 0,
             name
           );
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'DELETE' && pathname.startsWith('/api/admin/brands/')) {
-          const name = pathname.replace('/api/admin/brands/', '');
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/brands/')) {
+          const name = matchSingleParam(rawPathname, '/api/admin/brands/');
+          if (name === undefined || name === null) {
+            return sendJson(res, 400, { error: 'Valid brand name is required' });
+          }
           db.prepare('DELETE FROM brands WHERE name = ?').run(name);
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
@@ -543,8 +1195,11 @@ export function createServer() {
           return sendJson(res, 201, { ok: true, id, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'PUT' && pathname.startsWith('/api/admin/categories/')) {
-          const id = pathname.replace('/api/admin/categories/', '');
+        if (req.method === 'PUT' && rawPathname.startsWith('/api/admin/categories/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/categories/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid category ID is required' });
+          }
           const existing = db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
           if (!existing) return sendJson(res, 404, { error: 'Category not found' });
           const c = await readBody(req);
@@ -564,23 +1219,28 @@ export function createServer() {
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'DELETE' && pathname.startsWith('/api/admin/categories/')) {
-          const id = pathname.replace('/api/admin/categories/', '');
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/categories/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/categories/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid category ID is required' });
+          }
           db.prepare('DELETE FROM categories WHERE id = ?').run(id);
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
         // Products
         if (req.method === 'POST' && pathname === '/api/admin/products') {
-          const p = await readBody(req);
+          const p = await readBody(req, ADMIN_MEDIA_MAX_BYTES);
           const name = String(p.name || '').trim();
           if (!name) return sendJson(res, 400, { error: 'Product name required' });
-          let imagePath = p.image || '/assets/images/l-series.jpg';
-          if (imagePath.startsWith('data:')) {
-            imagePath = saveBase64Upload(imagePath, `${slugify(name)}.jpg`) || '/assets/images/l-series.jpg';
+          const imagePath = resolveSafeImageValue(p.image, '/assets/images/l-series.jpg') || '/assets/images/l-series.jpg';
+          const safeVideoUrl = p.videoUrl ? sanitizeSafeUrl(p.videoUrl, { allowRelative: false, httpsOnly: true }) : '';
+          if (p.videoUrl && safeVideoUrl === null) {
+            return sendJson(res, 400, { error: 'Invalid video embed URL. Only https:// URLs are allowed.' });
           }
           const id = p.id || `${slugify(name)}-${Date.now().toString(36)}`;
-          const gallery = Array.isArray(p.gallery) && p.gallery.length > 0 ? p.gallery : [imagePath];
+          const rawGallery = Array.isArray(p.gallery) && p.gallery.length > 0 ? p.gallery : [imagePath];
+          const gallery = rawGallery.map((g) => resolveSafeImageValue(g, imagePath)).filter(Boolean);
           const tags = Array.isArray(p.tags) ? p.tags : buildProductTags({ ...p, id });
           const minOrder = db.prepare('SELECT COALESCE(MIN(sort_order), 0) AS m FROM products').get().m;
 
@@ -607,9 +1267,9 @@ export function createServer() {
             p.featuredOnHome ? 1 : 0,
             Number(p.rating || 5.0),
             imagePath,
-            JSON.stringify(gallery),
+            JSON.stringify(gallery.length > 0 ? gallery : [imagePath]),
             p.alt || name,
-            p.videoUrl || '',
+            safeVideoUrl || '',
             p.videoTitle || '',
             p.shortDesc || '',
             p.descriptionTab || p.shortDesc || '',
@@ -633,27 +1293,42 @@ export function createServer() {
           return sendJson(res, 201, { ok: true, id, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'PUT' && pathname.startsWith('/api/admin/products/')) {
-          const id = pathname.replace('/api/admin/products/', '');
+        if (req.method === 'PUT' && rawPathname.startsWith('/api/admin/products/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/products/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid product ID is required' });
+          }
           const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
           if (!existing) return sendJson(res, 404, { error: 'Product not found' });
-          const p = await readBody(req);
-          let imagePath = p.image ?? existing.image;
-          if (typeof imagePath === 'string' && imagePath.startsWith('data:')) {
-            imagePath = saveBase64Upload(imagePath, `${slugify(p.name || existing.name)}.jpg`) || existing.image;
+          const p = await readBody(req, ADMIN_MEDIA_MAX_BYTES);
+          const imagePath =
+            p.image !== undefined
+              ? resolveSafeImageValue(p.image, existing.image) || existing.image
+              : existing.image;
+          const safeVideoUrl =
+            p.videoUrl === undefined
+              ? existing.video_url
+              : sanitizeSafeUrl(p.videoUrl, { allowRelative: false, httpsOnly: true });
+          if (p.videoUrl !== undefined && safeVideoUrl === null) {
+            return sendJson(res, 400, { error: 'Invalid video embed URL. Only https:// URLs are allowed.' });
           }
           const existingGallery = JSON.parse(existing.gallery_json || '[]');
-          const nextGallery =
-            p.gallery || (imagePath !== existing.image ? [imagePath, ...existingGallery.slice(1)] : existingGallery);
+          const rawGallery =
+            Array.isArray(p.gallery)
+              ? p.gallery
+              : imagePath !== existing.image
+              ? [imagePath, ...existingGallery.slice(1)]
+              : existingGallery;
+          const nextGallery = rawGallery.map((g) => resolveSafeImageValue(g, imagePath)).filter(Boolean);
           const nextName = p.name ? p.name.trim() : existing.name;
 
           db.prepare(`
             UPDATE products SET
               slug = ?, name = ?, brand = ?, category = ?, sub_category = ?,
               regular_price = ?, sale_price = ?, is_new = ?, on_sale = ?,
-              featured_on_home = ?, image = ?, gallery_json = ?, short_desc = ?,
+              featured_on_home = ?, rating = ?, image = ?, gallery_json = ?, short_desc = ?,
               description_tab = ?, specs_json = ?, weight = ?, dimensions = ?,
-              colors_json = ?, video_url = ?, video_title = ?,
+              colors_json = ?, color_hex = ?, video_url = ?, video_title = ?,
               sku = ?, stock_status = ?, lead_time_days = ?, fitment_notes = ?,
               included_items_json = ?, install_notes = ?, warranty_text = ?, shipping_text = ?
             WHERE id = ?
@@ -668,6 +1343,7 @@ export function createServer() {
             p.isNew === undefined ? existing.is_new : p.isNew ? 1 : 0,
             p.onSale === undefined ? existing.on_sale : p.onSale ? 1 : 0,
             p.featuredOnHome === undefined ? existing.featured_on_home : p.featuredOnHome ? 1 : 0,
+            p.rating === undefined ? existing.rating : Number(p.rating || 5.0),
             imagePath,
             JSON.stringify(nextGallery),
             p.shortDesc ?? existing.short_desc,
@@ -676,7 +1352,8 @@ export function createServer() {
             p.weight === undefined ? existing.weight : p.weight,
             p.dimensions === undefined ? existing.dimensions : p.dimensions,
             p.colors === undefined ? existing.colors_json : p.colors ? JSON.stringify(p.colors) : null,
-            p.videoUrl ?? existing.video_url,
+            p.colorHex ?? existing.color_hex,
+            safeVideoUrl,
             p.videoTitle ?? existing.video_title,
             p.sku === undefined ? existing.sku : String(p.sku || '').trim(),
             p.stockStatus ?? existing.stock_status,
@@ -691,8 +1368,11 @@ export function createServer() {
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'DELETE' && pathname.startsWith('/api/admin/products/')) {
-          const id = pathname.replace('/api/admin/products/', '');
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/products/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/products/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid product ID is required' });
+          }
           db.prepare('DELETE FROM products WHERE id = ?').run(id);
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
@@ -736,8 +1416,11 @@ export function createServer() {
           return sendJson(res, 201, { ok: true, id, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'PUT' && pathname.startsWith('/api/admin/fitment/')) {
-          const id = pathname.replace('/api/admin/fitment/', '');
+        if (req.method === 'PUT' && rawPathname.startsWith('/api/admin/fitment/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/fitment/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid fitment ID is required' });
+          }
           const existing = db.prepare('SELECT * FROM fitment_rows WHERE id = ?').get(id);
           if (!existing) return sendJson(res, 404, { error: 'Fitment row not found' });
           const r = await readBody(req);
@@ -769,15 +1452,54 @@ export function createServer() {
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'DELETE' && pathname.startsWith('/api/admin/fitment/')) {
-          const id = pathname.replace('/api/admin/fitment/', '');
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/fitment/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/fitment/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid fitment ID is required' });
+          }
           db.prepare('DELETE FROM fitment_rows WHERE id = ?').run(id);
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        // Kits
-        if (req.method === 'PUT' && pathname.startsWith('/api/admin/kits/')) {
-          const sku = pathname.replace('/api/admin/kits/', '');
+        // Kits (full CRUD)
+        if (req.method === 'POST' && pathname === '/api/admin/kits') {
+          const k = await readBody(req);
+          const sku = String(k.sku || '').trim().toUpperCase();
+          const title = String(k.title || '').trim();
+          if (!sku || !title) {
+            return sendJson(res, 400, { error: 'Kit SKU and title are required.' });
+          }
+          const dup = db.prepare('SELECT sku FROM kits WHERE sku = ?').get(sku);
+          if (dup) {
+            return sendJson(res, 409, { error: `Kit SKU "${sku}" already exists.` });
+          }
+          db.prepare(`
+            INSERT INTO kits (
+              sku, title, plain_description, top_label, bracket_label,
+              image, bracket_image, weight, dimensions, price, lead_time_days, catalog_product_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            sku,
+            title,
+            String(k.plainDescription || title),
+            String(k.topLabel || 'Aluminum Top'),
+            String(k.bracketLabel || 'Standard ROPS Bracket'),
+            String(resolveSafeImageValue(k.image, '/assets/images/l-series.jpg') || '/assets/images/l-series.jpg'),
+            String(resolveSafeImageValue(k.bracketImage, '/assets/images/clamps.jpg') || '/assets/images/clamps.jpg'),
+            String(k.weight || '60 lbs'),
+            String(k.dimensions || '60 × 45 × 3 in'),
+            Number(k.price || 0),
+            Number(k.leadTimeDays || 3),
+            k.catalogProductId || null
+          );
+          return sendJson(res, 201, { ok: true, sku, snapshot: getStorefrontSnapshot() });
+        }
+
+        if (req.method === 'PUT' && rawPathname.startsWith('/api/admin/kits/')) {
+          const sku = matchSingleParam(rawPathname, '/api/admin/kits/');
+          if (sku === undefined || sku === null) {
+            return sendJson(res, 400, { error: 'Valid kit SKU is required' });
+          }
           const existing = db.prepare('SELECT * FROM kits WHERE sku = ?').get(sku);
           if (!existing) return sendJson(res, 404, { error: 'Kit not found' });
           const k = await readBody(req);
@@ -793,9 +1515,70 @@ export function createServer() {
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/kits/')) {
+          const sku = matchSingleParam(rawPathname, '/api/admin/kits/');
+          if (sku === undefined || sku === null) {
+            return sendJson(res, 400, { error: 'Valid kit SKU is required' });
+          }
+          const existing = db.prepare('SELECT sku FROM kits WHERE sku = ?').get(sku);
+          if (!existing) return sendJson(res, 404, { error: 'Kit not found' });
+          const inUse = db
+            .prepare('SELECT COUNT(*) AS c FROM fitment_rows WHERE kit_sku = ?')
+            .get(sku).c;
+          if (inUse > 0 && parsedUrl.searchParams.get('force') !== '1') {
+            return sendJson(res, 409, {
+              error: `Kit "${sku}" is assigned to ${inUse} fitment model(s). Reassign them first or confirm deletion.`,
+            });
+          }
+          db.prepare('DELETE FROM kits WHERE sku = ?').run(sku);
+          return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
+        }
+
         // Settings & Content
         if (req.method === 'PUT' && pathname === '/api/admin/settings') {
           const body = await readBody(req);
+          if (body.companyInfo && typeof body.companyInfo === 'object') {
+            const ci = { ...body.companyInfo };
+            for (const urlKey of ['youtubeUrl', 'facebookUrl', 'instagramUrl', 'twitterUrl', 'ebayUrl', 'amazonUrl']) {
+              if (ci[urlKey] !== undefined) {
+                const safe = sanitizeSafeUrl(ci[urlKey], { allowRelative: false, httpsOnly: true });
+                if (safe === null) {
+                  return sendJson(res, 400, { error: `Invalid ${urlKey}. Only https:// URLs are allowed.` });
+                }
+                ci[urlKey] = safe;
+              }
+            }
+            for (const imgKey of ['logoSrc', 'aboutCutoutHomeSrc', 'bottomBannerSrc']) {
+              if (ci[imgKey] !== undefined) {
+                ci[imgKey] = resolveSafeImageValue(ci[imgKey], '');
+              }
+            }
+            body.companyInfo = ci;
+          }
+          if (Array.isArray(body.heroSlides)) {
+            body.heroSlides = body.heroSlides.map((s) => ({
+              ...s,
+              src: resolveSafeImageValue(s?.src, '/assets/images/l-series.jpg') || '/assets/images/l-series.jpg',
+            }));
+          }
+          if (Array.isArray(body.testimonials)) {
+            body.testimonials = body.testimonials.map((t) => ({
+              ...t,
+              photoUrl: t?.photoUrl ? resolveSafeImageValue(t.photoUrl, '') : '',
+            }));
+          }
+          if (Array.isArray(body.installationGuides)) {
+            body.installationGuides = body.installationGuides.map((g) => {
+              const safeEmbed = sanitizeSafeUrl(g?.embedUrl, { allowRelative: false, httpsOnly: true });
+              if (g?.embedUrl && safeEmbed === null) {
+                const err = new Error('Invalid installation video embedUrl. Only https:// URLs are allowed.');
+                err.statusCode = 400;
+                throw err;
+              }
+              return { ...g, embedUrl: safeEmbed || '' };
+            });
+          }
+
           const allowedKeys = [
             'companyInfo',
             'heroSlides',
@@ -815,14 +1598,22 @@ export function createServer() {
 
         if (req.method === 'POST' && pathname === '/api/admin/testimonials') {
           const item = await readBody(req);
+          const safePhoto = item?.photoUrl ? resolveSafeImageValue(item.photoUrl, '') : '';
           const current = getSetting('testimonials', STATIC_DEFAULTS.TESTIMONIALS);
-          setSetting('testimonials', [item, ...current]);
+          setSetting('testimonials', [{ ...item, photoUrl: safePhoto }, ...current]);
           return sendJson(res, 201, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        if (req.method === 'DELETE' && pathname.startsWith('/api/admin/testimonials/')) {
-          const idx = Number(pathname.replace('/api/admin/testimonials/', ''));
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/testimonials/')) {
+          const rawIdx = matchSingleParam(rawPathname, '/api/admin/testimonials/');
+          if (!rawIdx || !/^\d+$/.test(rawIdx)) {
+            return sendJson(res, 400, { error: 'Valid numeric testimonial index required' });
+          }
+          const idx = Number(rawIdx);
           const current = getSetting('testimonials', STATIC_DEFAULTS.TESTIMONIALS);
+          if (idx < 0 || idx >= current.length) {
+            return sendJson(res, 404, { error: 'Testimonial not found' });
+          }
           setSetting(
             'testimonials',
             current.filter((_, i) => i !== idx)
@@ -843,14 +1634,117 @@ export function createServer() {
           return sendJson(res, 200, { submissions: rows });
         }
 
-        if (req.method === 'PATCH' && pathname.startsWith('/api/admin/submissions/')) {
-          const id = pathname.replace('/api/admin/submissions/', '');
+        if (req.method === 'PATCH' && rawPathname.startsWith('/api/admin/submissions/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/submissions/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid submission ID is required' });
+          }
           const body = await readBody(req);
-          db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(
-            String(body.status || 'reviewed'),
-            id
-          );
+          const info = db
+            .prepare('UPDATE submissions SET status = ? WHERE id = ?')
+            .run(String(body.status || 'reviewed'), id);
+          if (info.changes === 0) {
+            return sendJson(res, 404, { error: 'Submission not found' });
+          }
           return sendJson(res, 200, { ok: true });
+        }
+
+        if (
+          req.method === 'POST' &&
+          rawPathname.startsWith('/api/admin/submissions/') &&
+          rawPathname.endsWith('/verify-fitment')
+        ) {
+          const id = matchNestedAction(
+            rawPathname,
+            '/api/admin/submissions/',
+            '/verify-fitment'
+          );
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid submission ID is required' });
+          }
+          const sub = db.prepare('SELECT * FROM submissions WHERE id = ?').get(id);
+          if (!sub) return sendJson(res, 404, { error: 'Submission not found' });
+
+          const body = await readBody(req).catch(() => ({}));
+          const today = new Date().toISOString().slice(0, 10);
+          let updatedCount = 0;
+          let createdId = null;
+
+          if (body.fitmentRowId) {
+            const info = db
+              .prepare(`
+                UPDATE fitment_rows
+                SET fitment_verified = 'Yes',
+                    status = 'Active',
+                    verified_date = COALESCE(NULLIF(verified_date, ''), ?)
+                WHERE id = ?
+              `)
+              .run(today, String(body.fitmentRowId));
+            updatedCount = Number(info.changes || 0);
+          } else if (sub.brand && sub.model) {
+            const exact = db
+              .prepare(`
+                UPDATE fitment_rows
+                SET fitment_verified = 'Yes',
+                    status = 'Active',
+                    verified_date = COALESCE(NULLIF(verified_date, ''), ?)
+                WHERE LOWER(TRIM(brand)) = LOWER(TRIM(?))
+                  AND LOWER(TRIM(model)) = LOWER(TRIM(?))
+              `)
+              .run(today, sub.brand, sub.model);
+            updatedCount = Number(exact.changes || 0);
+
+            if (updatedCount === 0 && body.createIfMissing !== false) {
+              const kits = db.prepare('SELECT sku, price FROM kits LIMIT 1').get();
+              const sku = body.kitSku || kits?.sku || 'KIT-TM-LRG-ORG-STD';
+              const kitRow = db.prepare('SELECT price FROM kits WHERE sku = ?').get(sku);
+              const price = Number(body.kitPrice || kitRow?.price || kits?.price || 459.27);
+              createdId = `fit-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+              const parsedYear = Number(sub.year);
+              const yearStart =
+                Number.isFinite(parsedYear) && parsedYear > 1950 ? parsedYear : 2020;
+
+              db.prepare(`
+                INSERT INTO fitment_rows (
+                  id, brand, series, series_family, model, year_start, year_end,
+                  tractor_type, rops_profile, rops_width, rops_angle, canopy_product,
+                  mount_type, top_size, top_color_default, bracket_profile, kit_sku,
+                  kit_price, fitment_verified, status, verified_date, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `).run(
+                createdId,
+                String(sub.brand).trim(),
+                String(body.series || 'Verified Customer Model').trim(),
+                '',
+                String(sub.model).trim(),
+                yearStart,
+                'present',
+                'Compact',
+                String(body.ropsProfile || '3x2 Rectangular'),
+                '',
+                'Standard',
+                'Top Mount',
+                'Top Mount',
+                'Large',
+                'Orange',
+                String(body.bracketProfile || 'Standard ROPS'),
+                sku,
+                price,
+                'Yes',
+                'Active',
+                today,
+                `Verified from submission ${id}${sub.serial_number ? ` (SN: ${sub.serial_number})` : ''}`
+              );
+            }
+          }
+
+          db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run('resolved', id);
+          return sendJson(res, 200, {
+            ok: true,
+            updatedCount,
+            createdId,
+            snapshot: getStorefrontSnapshot(),
+          });
         }
 
         if (req.method === 'GET' && pathname === '/api/admin/orders') {
@@ -890,9 +1784,9 @@ export function createServer() {
           const contactName = String(body.contactName || '').trim() || dealershipName;
           const email = String(body.email || '').trim().toLowerCase();
           const password = String(body.password || '');
-          if (!dealershipName || !email || password.length < 6) {
+          if (!dealershipName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) {
             return sendJson(res, 400, {
-              error: 'Dealership name, email, and password (6+ chars) are required.',
+              error: 'Dealership name, valid email, and password (10+ characters) are required.',
             });
           }
           const existing = db.prepare('SELECT id FROM dealers WHERE email = ?').get(email);
@@ -920,13 +1814,21 @@ export function createServer() {
           return sendJson(res, 201, { ok: true, id });
         }
 
-        if (req.method === 'PATCH' && pathname.startsWith('/api/admin/dealers/')) {
-          const id = pathname.replace('/api/admin/dealers/', '');
+        if (req.method === 'PATCH' && rawPathname.startsWith('/api/admin/dealers/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/dealers/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid dealer ID is required' });
+          }
           const existing = db.prepare('SELECT * FROM dealers WHERE id = ?').get(id);
           if (!existing) return sendJson(res, 404, { error: 'Dealer account not found' });
           const body = await readBody(req);
+          if (body.password && String(body.password).length < 10) {
+            return sendJson(res, 400, {
+              error: 'Dealer password must be at least 10 characters.',
+            });
+          }
           const nextHash =
-            body.password && String(body.password).length >= 6
+            body.password && String(body.password).length >= 10
               ? hashPassword(body.password)
               : existing.password_hash;
 
@@ -950,10 +1852,92 @@ export function createServer() {
           return sendJson(res, 200, { ok: true });
         }
 
-        if (req.method === 'DELETE' && pathname.startsWith('/api/admin/dealers/')) {
-          const id = pathname.replace('/api/admin/dealers/', '');
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/dealers/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/dealers/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid dealer ID is required' });
+          }
           db.prepare('DELETE FROM dealers WHERE id = ?').run(id);
           return sendJson(res, 200, { ok: true });
+        }
+
+        // Dealer Locator Directory management
+        if (req.method === 'GET' && pathname === '/api/admin/dealer-locations') {
+          const locations = db
+            .prepare(
+              'SELECT id, name, state, city, zip, address, phone, brands_carried AS brandsCarried, active, created_at AS createdAt FROM dealer_locations ORDER BY state ASC, city ASC, name ASC'
+            )
+            .all()
+            .map((loc) => ({ ...loc, active: Boolean(loc.active) }));
+          return sendJson(res, 200, { locations });
+        }
+
+        if (req.method === 'POST' && pathname === '/api/admin/dealer-locations') {
+          const body = await readBody(req);
+          const name = String(body.name || '').trim();
+          const state = String(body.state || '').trim().toUpperCase();
+          const city = String(body.city || '').trim();
+          const zip = String(body.zip || '').trim();
+          if (!name || !state || !city) {
+            return sendJson(res, 400, {
+              error: 'Dealership name, city, and state are required.',
+            });
+          }
+          const id = `loc-${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+          db.prepare(`
+            INSERT INTO dealer_locations (
+              id, name, state, city, zip, address, phone, brands_carried, active, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            id,
+            name,
+            state,
+            city,
+            zip,
+            String(body.address || '').trim(),
+            String(body.phone || '').trim(),
+            String(body.brandsCarried || '').trim(),
+            body.active === false ? 0 : 1,
+            new Date().toISOString()
+          );
+          return sendJson(res, 201, { ok: true, id, snapshot: getStorefrontSnapshot() });
+        }
+
+        if (req.method === 'PATCH' && rawPathname.startsWith('/api/admin/dealer-locations/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/dealer-locations/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid dealer location ID is required' });
+          }
+          const existing = db.prepare('SELECT * FROM dealer_locations WHERE id = ?').get(id);
+          if (!existing) return sendJson(res, 404, { error: 'Dealer location not found' });
+          const body = await readBody(req);
+          db.prepare(`
+            UPDATE dealer_locations SET
+              name = ?, state = ?, city = ?, zip = ?, address = ?, phone = ?, brands_carried = ?, active = ?
+            WHERE id = ?
+          `).run(
+            body.name !== undefined ? String(body.name).trim() : existing.name,
+            body.state !== undefined ? String(body.state).trim().toUpperCase() : existing.state,
+            body.city !== undefined ? String(body.city).trim() : existing.city,
+            body.zip !== undefined ? String(body.zip).trim() : existing.zip,
+            body.address !== undefined ? String(body.address).trim() : existing.address,
+            body.phone !== undefined ? String(body.phone).trim() : existing.phone,
+            body.brandsCarried !== undefined
+              ? String(body.brandsCarried).trim()
+              : existing.brands_carried,
+            body.active !== undefined ? (body.active ? 1 : 0) : existing.active,
+            id
+          );
+          return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
+        }
+
+        if (req.method === 'DELETE' && rawPathname.startsWith('/api/admin/dealer-locations/')) {
+          const id = matchSingleParam(rawPathname, '/api/admin/dealer-locations/');
+          if (id === undefined || id === null) {
+            return sendJson(res, 400, { error: 'Valid dealer location ID is required' });
+          }
+          db.prepare('DELETE FROM dealer_locations WHERE id = ?').run(id);
+          return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
         // Export / Reset
@@ -966,22 +1950,72 @@ export function createServer() {
           return sendJson(res, 200, { ok: true, snapshot: getStorefrontSnapshot() });
         }
 
-        return sendJson(res, 404, { error: 'Admin endpoint not found' });
+        sendJson(res, 404, { error: 'Admin endpoint not found' });
+        return true;
       }
 
-      // --- UPLOADS & PRODUCTION STATIC FILES ---
-      if (req.method === 'GET' && pathname.startsWith('/uploads/')) {
-        const rel = path.basename(pathname);
+      // --- UPLOADS ---
+      if (req.method === 'GET' && rawPathname.startsWith('/uploads/')) {
+        const relName = matchSingleParam(rawPathname, '/uploads/');
+        if (relName === undefined || relName === null) {
+          sendJson(res, 400, { error: 'Invalid upload filename' });
+          return true;
+        }
+        const rel = path.basename(relName);
         const filePath = path.join(UPLOADS_DIR, rel);
         if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-          return serveStaticFile(res, filePath);
+          serveStaticFile(res, filePath, { uploadsOnly: true });
+          return true;
         }
-        return sendJson(res, 404, { error: 'Upload not found' });
+        sendJson(res, 404, { error: 'Upload not found' });
+        return true;
       }
 
       if (pathname.startsWith('/api/')) {
-        return sendJson(res, 404, { error: 'API route not found' });
+        sendJson(res, 404, { error: 'API route not found' });
+        return true;
       }
+
+      return false;
+    } catch (err) {
+      console.error('Server error:', err);
+      const status =
+        err?.statusCode ||
+        (err?.message === 'Payload too large'
+          ? 413
+          : err?.message === 'Invalid JSON body'
+          ? 400
+          : 500);
+      sendJson(res, status, { error: err.message || 'Internal server error' });
+      return true;
+    }
+  }
+
+export function createApiMiddleware() {
+  assertProductionSecrets();
+  initSchema();
+  seedDatabase();
+
+  return async (req, res, next) => {
+    const handled = await handleApiAndUploads(req, res);
+    if (!handled && typeof next === 'function') {
+      next();
+    }
+  };
+}
+
+export function createServer() {
+  assertProductionSecrets();
+  initSchema();
+  seedDatabase();
+
+  return http.createServer(async (req, res) => {
+    const handled = await handleApiAndUploads(req, res);
+    if (handled) return;
+
+    try {
+      const parsedUrl = new URL(req.url, `http://localhost:${PORT}`);
+      const pathname = decodeURIComponent(parsedUrl.pathname);
 
       if (fs.existsSync(DIST_DIR)) {
         const safeRel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
@@ -1001,9 +2035,8 @@ export function createServer() {
 
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Tractorcanopz API Server running. Run "npm run build" to serve frontend from dist/.');
-    } catch (err) {
-      console.error('Server error:', err);
-      sendJson(res, 500, { error: err.message || 'Internal server error' });
+    } catch {
+      sendJson(res, 400, { error: 'Malformed URL path' });
     }
   });
 }
