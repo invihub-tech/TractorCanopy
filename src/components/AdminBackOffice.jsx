@@ -51,8 +51,10 @@ function AdminWorkspace({ onNavigate, store }) {
   }, [store.fetchAdminInbox]);
 
   useEffect(() => {
-    loadInbox();
-  }, [loadInbox]);
+    if (store.sessionVerified && store.adminSession) {
+      loadInbox();
+    }
+  }, [loadInbox, store.sessionVerified, store.adminSession]);
 
   const activeMeta = useMemo(() => {
     for (const group of ADMIN_NAV_GROUPS) {
@@ -81,15 +83,16 @@ function AdminWorkspace({ onNavigate, store }) {
     ]
   );
 
-  const handleExportBackup = () => {
-    const blob = new Blob([store.exportStoreJson()], { type: 'application/json' });
+  const handleExportBackup = async () => {
+    const jsonPayload = await store.exportBackendJson();
+    const blob = new Blob([jsonPayload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `tractorcanopz-store-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    notify('Downloaded JSON store backup.');
+    notify('Downloaded live SQLite store backup.');
   };
 
   const handleImportBackup = (e) => {
@@ -410,6 +413,14 @@ function AdminWorkspace({ onNavigate, store }) {
  */
 export default function AdminBackOffice({ onNavigate }) {
   const store = useStore();
+
+  if (store.adminSession && !store.sessionVerified) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0E1810] text-sm font-medium text-white/80">
+        Verifying session...
+      </div>
+    );
+  }
 
   if (!store.adminSession) {
     return <AdminLoginView onBackToStore={() => onNavigate('home')} />;

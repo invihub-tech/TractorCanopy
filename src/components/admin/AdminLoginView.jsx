@@ -50,7 +50,7 @@ export default function AdminLoginView({ onBackToStore }) {
               backendConnected ? 'bg-[#4ADE80]' : 'bg-amber-400'
             }`}
           />
-          {backendConnected ? 'SQLite API Online' : 'Local Fallback Ready'}
+          {backendConnected ? 'SQLite API Online' : 'Backend Offline (Auth Required)'}
         </span>
       </div>
 

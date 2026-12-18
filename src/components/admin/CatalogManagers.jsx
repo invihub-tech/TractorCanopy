@@ -22,6 +22,7 @@ export function BrandsManager({ store, onNotify, onNavigate, globalQuery = '' })
     accentHex: '#29512F',
     defaultColor: 'Black',
     tagline: '',
+    logoUrl: '',
     showInNav: true,
   });
   const [editingBrandKey, setEditingBrandKey] = useState(null);
@@ -58,23 +59,28 @@ export function BrandsManager({ store, onNotify, onNavigate, globalQuery = '' })
       accentHex: '#29512F',
       defaultColor: 'Black',
       tagline: '',
+      logoUrl: '',
       showInNav: true,
     });
   };
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     if (!brandForm.name.trim()) return;
     if (editingBrandKey) {
-      store.updateBrand(editingBrandKey, {
+      await store.updateBrand(editingBrandKey, {
         accentHex: brandForm.accentHex,
         defaultColor: brandForm.defaultColor,
         tagline: brandForm.tagline,
+        logoUrl: brandForm.logoUrl.trim(),
         showInNav: brandForm.showInNav,
       });
       onNotify(`Updated brand "${editingBrandKey}".`);
     } else {
-      store.addBrand(brandForm);
+      await store.addBrand({
+        ...brandForm,
+        logoUrl: brandForm.logoUrl.trim(),
+      });
       onNotify(`Added brand "${brandForm.name.trim()}" to storefront & fitment engine.`);
     }
     resetForm();
@@ -161,6 +167,19 @@ export function BrandsManager({ store, onNotify, onNavigate, globalQuery = '' })
             value={brandForm.tagline}
             onChange={(e) => setBrandForm({ ...brandForm, tagline: e.target.value })}
             className="w-full rounded-md border border-[#DADADA] px-3 py-2 text-[14px]"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[12px] font-semibold text-[#444444]">
+            Custom Logo Image URL (optional override)
+          </label>
+          <input
+            type="text"
+            placeholder="/assets/images/... or https://..."
+            value={brandForm.logoUrl}
+            onChange={(e) => setBrandForm({ ...brandForm, logoUrl: e.target.value })}
+            className="w-full rounded-md border border-[#DADADA] px-3 py-2 text-[13px]"
           />
         </div>
 
@@ -296,6 +315,7 @@ export function BrandsManager({ store, onNotify, onNavigate, globalQuery = '' })
                               accentHex: b.accentHex,
                               defaultColor: b.defaultColor,
                               tagline: b.tagline,
+                              logoUrl: b.logoUrl || '',
                               showInNav: b.showInNav !== false,
                             });
                           }}
@@ -554,6 +574,8 @@ export function ProductsManager({ store, onNotify, globalQuery = '' }) {
     subCategory: 'COMPACT TRACTORS',
     regularPrice: '459.27',
     salePrice: '459.27',
+    rating: '5.0',
+    colorHex: '#DF5A16',
     stockStatus: 'In Stock',
     leadTimeDays: '3',
     isNew: true,
@@ -615,7 +637,7 @@ export function ProductsManager({ store, onNotify, globalQuery = '' }) {
     reader.readAsDataURL(file);
   };
 
-  const handleSaveProduct = (e) => {
+  const handleSaveProduct = async (e) => {
     e.preventDefault();
     if (!prodForm.name.trim()) return;
     const specs = prodForm.specsText
@@ -645,6 +667,8 @@ export function ProductsManager({ store, onNotify, globalQuery = '' }) {
       subCategory: prodForm.subCategory,
       regularPrice: prodForm.regularPrice === '' ? null : Number(prodForm.regularPrice),
       salePrice: prodForm.salePrice === '' ? null : Number(prodForm.salePrice),
+      rating: prodForm.rating === '' ? 5 : Number(prodForm.rating),
+      colorHex: prodForm.colorHex || null,
       stockStatus: prodForm.stockStatus || 'In Stock',
       leadTimeDays: Number(prodForm.leadTimeDays || 3),
       isNew: prodForm.isNew,
@@ -668,11 +692,11 @@ export function ProductsManager({ store, onNotify, globalQuery = '' }) {
     };
 
     if (editingProdId) {
-      store.updateProduct(editingProdId, payload);
+      await store.updateProduct(editingProdId, payload);
       onNotify(`Updated product "${payload.name}".`);
       setEditingProdId(null);
     } else {
-      store.addProduct(payload);
+      await store.addProduct(payload);
       onNotify(`Added product "${payload.name}" to catalog.`);
     }
     setProdForm(emptyProductForm);
@@ -691,6 +715,8 @@ export function ProductsManager({ store, onNotify, globalQuery = '' }) {
       subCategory: p.subCategory || '',
       regularPrice: p.regularPrice ?? '',
       salePrice: p.salePrice ?? '',
+      rating: p.rating ?? '5.0',
+      colorHex: p.colorHex || store.brands[p.brand]?.accentHex || '#DF5A16',
       stockStatus: p.stockStatus || 'In Stock',
       leadTimeDays: String(p.leadTimeDays ?? 3),
       isNew: Boolean(p.isNew),
@@ -990,6 +1016,43 @@ export function ProductsManager({ store, onNotify, globalQuery = '' }) {
                   }
                   className="w-full rounded-md border border-[#DADADA] px-2.5 py-2 text-[13px]"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#69727D]">
+                  Star Rating (1.0 - 5.0)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  step="0.1"
+                  value={prodForm.rating}
+                  onChange={(e) =>
+                    setProdForm({ ...prodForm, rating: e.target.value })
+                  }
+                  className="w-full rounded-md border border-[#DADADA] px-2.5 py-2 text-[13px]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-[#69727D]">
+                  Swatch Accent Hex
+                </label>
+                <div className="flex items-center gap-2 rounded-md border border-[#DADADA] px-2.5 py-1.5">
+                  <input
+                    type="color"
+                    value={prodForm.colorHex || '#DF5A16'}
+                    onChange={(e) =>
+                      setProdForm({ ...prodForm, colorHex: e.target.value })
+                    }
+                    className="h-6 w-7 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  <span className="font-mono text-[12px] text-[#444444]">
+                    {prodForm.colorHex || '#DF5A16'}
+                  </span>
+                </div>
               </div>
             </div>
 
