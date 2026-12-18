@@ -304,6 +304,7 @@ export default function FitmentSelector({
     brands,
     brandOrder,
     fitmentRows,
+    kitMetadata,
     getYearsForBrand,
     getModelsForSelection,
     resolveKitForRow,
@@ -326,7 +327,12 @@ export default function FitmentSelector({
   const [selectedYear, setSelectedYear] = useState(
     initialYear || (prefilledRow ? (prefilledRow.year_end === 'present' ? 2024 : Number(prefilledRow.year_start)) : '')
   );
-  const [selectedRow, setSelectedRow] = useState(prefilledRow);
+  const [pickedRow, setPickedRow] = useState(prefilledRow);
+  const setSelectedRow = setPickedRow;
+  const selectedRow = useMemo(() => {
+    if (!pickedRow) return null;
+    return fitmentRows.find((r) => r.id === pickedRow.id) || pickedRow;
+  }, [fitmentRows, pickedRow]);
   const [modelSearch, setModelSearch] = useState('');
   const [mobileOpenStep, setMobileOpenStep] = useState(() => {
     if (prefilledRow) return 0;
@@ -336,7 +342,7 @@ export default function FitmentSelector({
   const [verifyFormMode, setVerifyFormMode] = useState(null); // null | 'verify' | 'serial' | 'missing'
   const [addedFeedback, setAddedFeedback] = useState(false);
 
-  // Sync when pre-filter props change (e.g. switching Brand/Series/Model pages)
+  // Sync when pre-filter props change without wiping active user selection on live refreshes
   useEffect(() => {
     const nextRow = initialModel
       ? fitmentRows.find(
@@ -356,7 +362,8 @@ export default function FitmentSelector({
     setVerifyFormMode(null);
     setAddedFeedback(false);
     setMobileOpenStep(nextRow ? 0 : initialBrand ? 2 : 1);
-  }, [fitmentRows, initialBrand, initialSeries, initialModel, initialYear]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialBrand, initialSeries, initialModel, initialYear]);
 
   useEffect(() => {
     trackFitmentEvent('selector_view', {
@@ -369,12 +376,12 @@ export default function FitmentSelector({
   const brandMeta = brands[selectedBrand] || { accentHex: '#29512F' };
   const availableYears = useMemo(
     () => (selectedBrand ? getYearsForBrand(selectedBrand, initialSeries) : []),
-    [selectedBrand, initialSeries]
+    [selectedBrand, initialSeries, fitmentRows, getYearsForBrand]
   );
   const availableModels = useMemo(() => {
     if (!selectedBrand || !selectedYear) return [];
     return getModelsForSelection(selectedBrand, selectedYear, initialSeries);
-  }, [selectedBrand, selectedYear, initialSeries]);
+  }, [selectedBrand, selectedYear, initialSeries, fitmentRows, getModelsForSelection]);
 
   const filteredModels = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
@@ -444,7 +451,7 @@ export default function FitmentSelector({
 
   const resolvedKit = useMemo(
     () => (selectedRow ? resolveKitForRow(selectedRow) : null),
-    [selectedRow]
+    [selectedRow, kitMetadata, resolveKitForRow]
   );
 
   const handleKitAddToCart = () => {
@@ -454,6 +461,7 @@ export default function FitmentSelector({
     const cartProduct = {
       id: `${resolvedKit.sku}--${slugify(selectedRow.model)}`,
       kitSku: resolvedKit.sku,
+      fitmentRowId: selectedRow.id,
       name: `${resolvedKit.title}`,
       brand: selectedRow.brand,
       category: 'Canopies',

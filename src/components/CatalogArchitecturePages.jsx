@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -7,14 +7,17 @@ import {
   ShieldCheck,
   Phone,
   AlertTriangle,
+  FileDown,
 } from 'lucide-react';
 import {
   SERIES_COPY_BY_NAME,
   TOP_SELLER_MODELS,
   extractHpBadge,
+  slugify,
 } from '../data/fitmentDatabase';
 import { useStore } from '../context/StoreContext';
 import FitmentSelector, { FitmentVerificationForm } from './FitmentSelector';
+import { openPrintableRopsWorksheet } from '../utils/printGuides';
 
 function ArchitectureHero({ title, subtitle, breadcrumbs, accentHex = '#29512F', onNavigate }) {
   return (
@@ -75,6 +78,25 @@ export function FitmentPage({ onAddToCart, onNavigate }) {
       <div className="tc-container space-y-12 pt-8">
         <FitmentSelector onAddToCart={onAddToCart} onNavigate={onNavigate} />
 
+        <div className="flex flex-col justify-between gap-4 rounded-lg border border-[#D8E5DA] bg-[#F4F8F4] p-5 sm:flex-row sm:items-center">
+          <div>
+            <h2 className="text-[16px] font-bold text-[#122014]">
+              Prefer Measuring With a Tape First?
+            </h2>
+            <p className="text-[13px] text-[#444444]">
+              Print our 1-page ROPS Fitment Measurement Worksheet to record Width × Depth × Profile in the barn.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openPrintableRopsWorksheet}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-[4px] border border-[#29512F] bg-white px-4 py-2.5 text-[13px] font-semibold text-[#29512F] hover:bg-[#29512F] hover:text-white"
+          >
+            <FileDown className="h-4 w-4" />
+            <span>Print ROPS Measurement Worksheet</span>
+          </button>
+        </div>
+
         {/* Browse by Brand Hub */}
         <section>
           <h2 className="font-poppins-serif mb-2 text-[24px] font-semibold text-[#29512F]">
@@ -130,16 +152,45 @@ export function FitmentPage({ onAddToCart, onNavigate }) {
 }
 
 export function SeriesPage({ brand, series, onAddToCart, onNavigate }) {
-  const { brands, fitmentRows, seriesPages, getSeriesForBrand } = useStore();
+  const {
+    brands,
+    fitmentRows,
+    seriesPages,
+    getSeriesForBrand,
+    fetchSeriesDetail,
+    fetchFitmentQuery,
+  } = useStore();
   const brandName = brands[brand] ? brand : 'Kubota';
   const cfg = brands[brandName];
+  const [liveSeriesData, setLiveSeriesData] = useState(null);
+  const [liveFitmentRows, setLiveFitmentRows] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    const slug = slugify(`${brandName}-${series}`);
+    fetchSeriesDetail(slug).then((data) => {
+      if (active && data) setLiveSeriesData(data);
+    });
+    fetchFitmentQuery({ brand: brandName, series }).then((data) => {
+      if (active && data?.rows) setLiveFitmentRows(data.rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, [brandName, series, fetchSeriesDetail, fetchFitmentQuery]);
+
   const seriesRows = useMemo(
-    () => fitmentRows.filter((r) => r.brand === brandName && r.series === series),
-    [fitmentRows, brandName, series]
+    () =>
+      liveFitmentRows && liveFitmentRows.length > 0
+        ? liveFitmentRows
+        : fitmentRows.filter((r) => r.brand === brandName && r.series === series),
+    [liveFitmentRows, fitmentRows, brandName, series]
   );
   const dbSeriesPage = useMemo(
-    () => seriesPages.find((sp) => sp.brand === brandName && sp.series === series),
-    [seriesPages, brandName, series]
+    () =>
+      liveSeriesData ||
+      seriesPages.find((sp) => sp.brand === brandName && sp.series === series),
+    [liveSeriesData, seriesPages, brandName, series]
   );
   const allBrandSeries = useMemo(() => getSeriesForBrand(brandName), [brandName, getSeriesForBrand]);
   const currentProduction = seriesRows.filter((r) => r.year_end === 'present');
@@ -425,7 +476,7 @@ export function SeriesPage({ brand, series, onAddToCart, onNavigate }) {
 }
 
 export function ModelPage({ brand, model, onAddToCart, onNavigate }) {
-  const { brands, fitmentRows, modelPages, resolveKitForRow } = useStore();
+  const { brands, fitmentRows, modelPages, resolveKitForRow, fetchModelDetail } = useStore();
   const row = useMemo(
     () =>
       fitmentRows.find(
@@ -435,13 +486,27 @@ export function ModelPage({ brand, model, onAddToCart, onNavigate }) {
       ) || fitmentRows.find((r) => r.model === 'L3901'),
     [fitmentRows, brand, model]
   );
+  const [liveModelData, setLiveModelData] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    if (row) {
+      fetchModelDetail(slugify(`${row.brand}-${row.model}`)).then((data) => {
+        if (active && data) setLiveModelData(data);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, [row, fetchModelDetail]);
 
   const dbModelPage = useMemo(
     () =>
+      liveModelData ||
       modelPages.find(
         (mp) => mp.brand === row.brand && mp.model.toLowerCase() === row.model.toLowerCase()
       ),
-    [modelPages, row]
+    [liveModelData, modelPages, row]
   );
 
   const cfg = brands[row.brand] || brands.Kubota;

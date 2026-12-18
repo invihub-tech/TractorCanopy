@@ -1,9 +1,10 @@
 import React from 'react';
-import { Building2, CreditCard, Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
+import { Building2, CheckCircle2, CreditCard, Minus, Plus, ShoppingBag, Trash2, Truck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductVisual } from './BrandVisuals';
 
 const FLAT_RATE_SHIPPING = 100.0;
+const BUNDLE_BONUS_THRESHOLD = 500.0;
 const TAX_RATE = 0.06;
 
 export default function CartPage({
@@ -144,6 +145,37 @@ export default function CartPage({
               <h2 className="border-b border-[#DADADA] pb-3 text-[16px] font-semibold uppercase tracking-wide text-[#122014]">
                 CART TOTALS
               </h2>
+
+              {/* Freight Priority / Accessory Shipping Progress Bar */}
+              <div className="mt-4 rounded border border-[#D8E5DA] bg-white p-3 text-[12px]">
+                {subtotal >= BUNDLE_BONUS_THRESHOLD ? (
+                  <p className="flex items-center gap-1.5 font-semibold text-[#005829]">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>
+                      Qualified for Priority Protective Crating &amp; Bundle Dispatch!
+                    </span>
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-1.5 text-[#122014]">
+                    <Truck className="h-3.5 w-3.5 shrink-0 text-[#29512F]" />
+                    <span>
+                      Add{' '}
+                      <strong className="text-[#005829]">
+                        ${(BUNDLE_BONUS_THRESHOLD - subtotal).toFixed(2)}
+                      </strong>{' '}
+                      more for Priority Crating &amp; Bundle Dispatch (${FLAT_RATE_SHIPPING.toFixed(0)} flat-rate shipping applies).
+                    </span>
+                  </p>
+                )}
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E5EAE5]">
+                  <div
+                    className="h-full rounded-full bg-[#005829] transition-all duration-300"
+                    style={{
+                      width: `${Math.min(100, Math.round((subtotal / BUNDLE_BONUS_THRESHOLD) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
 
               <div className="mt-4 space-y-3 text-[14px]">
                 <div className="flex justify-between">

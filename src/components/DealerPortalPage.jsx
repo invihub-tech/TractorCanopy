@@ -555,13 +555,13 @@ export default function DealerPortalPage({
 
                 <div>
                   <label className="mb-1 block text-[12px] font-semibold text-[#122014]">
-                    Create Password (6+ characters) *
+                    Create Password (10+ characters) *
                   </label>
                   <input
                     type="password"
                     required
-                    minLength={6}
-                    placeholder="Choose a password"
+                    minLength={10}
+                    placeholder="Choose a strong password (10+ characters)"
                     value={regForm.password}
                     onChange={(e) =>
                       setRegForm({ ...regForm, password: e.target.value })

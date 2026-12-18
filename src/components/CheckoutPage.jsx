@@ -119,14 +119,19 @@ export default function CheckoutPage({
       orderNote: noteSegments.join(' | '),
       items: cartItems.map((c) => ({
         productId: c.product.id,
+        kitSku: c.product.kitSku || null,
+        fitmentRowId: c.product.fitmentRowId || null,
         name: c.product.name,
         quantity: c.quantity,
-        unitPrice: c.product.salePrice,
         fitmentContext: c.product.fitmentContext || null,
       })),
     });
+    if (!result?.ok || !result?.orderId) {
+      setErrorMsg(result?.error || 'Could not place order. Please review your cart items.');
+      return;
+    }
     setPlacedMethodLabel(methodLabel);
-    setPlacedOrderId(result.orderId || `TC-${Math.floor(100000 + Math.random() * 900000)}`);
+    setPlacedOrderId(result.orderId);
     onClearCart();
   };
 

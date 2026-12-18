@@ -15,9 +15,14 @@ import {
   Truck,
   Wrench,
   ZoomIn,
+  FileDown,
+  Camera,
+  MessageSquare,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { ProductVisual } from './BrandVisuals';
+import { openPrintableRopsWorksheet, openPrintableSpecSheet } from '../utils/printGuides';
+import { sanitizeEmbedUrl } from '../utils/urlSafety';
 
 const RECENTLY_VIEWED_KEY = 'tc_recently_viewed_v1';
 
@@ -64,7 +69,7 @@ export default function ProductDetailPage({
   onOpenEnquire,
   onOpenFitmentModal,
 }) {
-  const { products, fitmentRows, dealerSession, getDealerPrice } = useStore();
+  const { products, fitmentRows, testimonials, dealerSession, getDealerPrice, recordSubmission } = useStore();
   const [qty, setQty] = useState(1);
   const [activeThumb, setActiveThumb] = useState(0);
   const [activeTab, setActiveTab] = useState('description');
@@ -73,6 +78,16 @@ export default function ProductDetailPage({
   const [selectedColor, setSelectedColor] = useState('');
   const [zoomPos, setZoomPos] = useState(null);
   const [recentlyViewedIds, setRecentlyViewedIds] = useState([]);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewForm, setReviewForm] = useState({
+    mode: 'review',
+    name: '',
+    location: '',
+    equipment: '',
+    rating: 5,
+    quote: '',
+    photo: null,
+  });
 
   useEffect(() => {
     if (!product) return;
@@ -133,11 +148,29 @@ export default function ProductDetailPage({
           'Printed & online fitment installation reference',
         ];
 
+  const clearRecentlyViewed = () => {
+    setRecentlyViewedIds([]);
+    try {
+      window.localStorage.setItem(RECENTLY_VIEWED_KEY, JSON.stringify([product.id]));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleCopySku = async () => {
     try {
       await navigator.clipboard.writeText(partNumber);
     } catch {
-      // fallback if clipboard unavailable
+      try {
+        const el = document.createElement('textarea');
+        el.value = partNumber;
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        // fallback if clipboard unavailable
+      }
     }
     setCopiedSku(true);
     setTimeout(() => setCopiedSku(false), 1800);
@@ -168,7 +201,49 @@ export default function ProductDetailPage({
     { id: 'installation', label: 'INSTALLATION' },
     { id: 'warranty', label: 'WARRANTY' },
     { id: 'shipping', label: 'SHIPPING' },
+    { id: 'reviews', label: 'REVIEWS & Q&A' },
   ];
+
+  const handleReviewPhotoSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setReviewForm((prev) => ({
+        ...prev,
+        photo: { name: file.name, dataUrl: String(reader.result || '') },
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmitReviewOrQuestion = async (e) => {
+    e.preventDefault();
+    const isQuestion = reviewForm.mode === 'question';
+    await recordSubmission(isQuestion ? 'product_question' : 'review', {
+      name: reviewForm.name,
+      location: reviewForm.location,
+      brand: product.brand,
+      model: reviewForm.equipment || product.name,
+      equipment: reviewForm.equipment || product.name,
+      quote: reviewForm.quote,
+      message: isQuestion
+        ? `[Q&A on ${product.name}] ${reviewForm.quote}`
+        : `${reviewForm.rating}★ — ${reviewForm.quote} (${reviewForm.location || 'Customer Install'})`,
+      rating: reviewForm.rating,
+      photos: reviewForm.photo ? [reviewForm.photo] : [],
+    });
+    setReviewSubmitted(true);
+    setReviewForm({
+      mode: 'review',
+      name: '',
+      location: '',
+      equipment: '',
+      rating: 5,
+      quote: '',
+      photo: null,
+    });
+  };
 
   return (
     <main className="bg-white py-10">
@@ -177,9 +252,7 @@ export default function ProductDetailPage({
           {/* Left Column: Hover-to-Zoom Main Gallery + Thumbnails */}
           <div className="lg:col-span-6">
             <div
-              className="relative aspect-[4/3] w-full cursor-crosshair overflow-hidden rounded-[6px] border border-[#E5E8E5] bg-white p-3"
-              onMouseMove={handleMouseMove}
-              onMouseLeave={() => setZoomPos(null)}
+              className="relative aspect-[4/3] w-full overflow-hidden rounded-[6px] border border-[#E5E8E5] bg-white p-3"
             >
               <div className="absolute left-4 top-4 z-10 flex flex-col gap-1.5">
                 {product.isNew && (
@@ -194,25 +267,31 @@ export default function ProductDetailPage({
                 )}
               </div>
 
-              <ProductVisual
-                product={product}
-                src={currentImg}
-                fit="contain"
-                className="h-full w-full"
-              />
-
-              {zoomPos && (
-                <div
-                  className="pointer-events-none absolute inset-0 hidden bg-white bg-no-repeat md:block"
-                  style={{
-                    backgroundImage: `url('${currentImg}')`,
-                    backgroundPosition: `${zoomPos.x}% ${zoomPos.y}%`,
-                    backgroundSize: '190%',
-                  }}
+              <div
+                className="relative h-full w-full cursor-crosshair overflow-hidden"
+                onMouseMove={handleMouseMove}
+                onMouseLeave={() => setZoomPos(null)}
+              >
+                <ProductVisual
+                  product={product}
+                  src={currentImg}
+                  fit="contain"
+                  className="h-full w-full"
                 />
-              )}
 
-              <span className="pointer-events-none absolute bottom-3 right-3 hidden items-center gap-1 rounded bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white md:inline-flex">
+                {zoomPos && (
+                  <div
+                    className="pointer-events-none absolute inset-0 hidden bg-white bg-no-repeat md:block"
+                    style={{
+                      backgroundImage: `url('${currentImg}')`,
+                      backgroundPosition: `${zoomPos.x}% ${zoomPos.y}%`,
+                      backgroundSize: '200%',
+                    }}
+                  />
+                )}
+              </div>
+
+              <span className="pointer-events-none absolute bottom-3 right-3 z-10 hidden items-center gap-1 rounded bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white md:inline-flex">
                 <ZoomIn className="h-3.5 w-3.5" /> Hover to zoom
               </span>
             </div>
@@ -289,7 +368,7 @@ export default function ProductDetailPage({
                 <span>PART #: {partNumber}</span>
                 {copiedSku ? (
                   <span className="inline-flex items-center gap-0.5 text-[11px] font-sans text-[#005829]">
-                    <Check className="h-3 w-3" /> Copied
+                    <Check className="h-3 w-3" /> Copied!
                   </span>
                 ) : (
                   <Copy className="h-3 w-3 text-[#69727D]" />
@@ -466,6 +545,26 @@ export default function ProductDetailPage({
               </button>
             </div>
 
+            {/* Inline Trust Guarantee Strip Below Add to Cart */}
+            <div className="mt-5 grid grid-cols-2 gap-2 text-[12px] font-medium text-[#122014]">
+              <div className="flex items-center gap-2 rounded border border-[#E5EAE5] bg-[#F7FAF7] px-3 py-2">
+                <Wrench className="h-3.5 w-3.5 shrink-0 text-[#005829]" />
+                <span>Bolt-On No-Drill Install</span>
+              </div>
+              <div className="flex items-center gap-2 rounded border border-[#E5EAE5] bg-[#F7FAF7] px-3 py-2">
+                <Package className="h-3.5 w-3.5 shrink-0 text-[#005829]" />
+                <span>Heavy-Gauge Aluminum</span>
+              </div>
+              <div className="flex items-center gap-2 rounded border border-[#E5EAE5] bg-[#F7FAF7] px-3 py-2">
+                <Truck className="h-3.5 w-3.5 shrink-0 text-[#005829]" />
+                <span>{leadTimeDays}–{leadTimeDays + 2} Day Dispatch</span>
+              </div>
+              <div className="flex items-center gap-2 rounded border border-[#E5EAE5] bg-[#F7FAF7] px-3 py-2">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#005829]" />
+                <span>2-Year Structural Warranty</span>
+              </div>
+            </div>
+
             {/* Meta Links + Fitment Check + Dealer Wholesale CTA */}
             <div className="mt-6 space-y-3 border-t border-[#F1F1F1] pt-4 text-[14px] text-[#69727D]">
               <div>
@@ -585,7 +684,20 @@ export default function ProductDetailPage({
                           <tr key={row.id} className="hover:bg-[#FAFBF9]">
                             <td className="px-4 py-2 font-medium text-[#122014]">{row.brand}</td>
                             <td className="px-4 py-2">{row.series}</td>
-                            <td className="px-4 py-2 font-semibold text-[#29512F]">{row.model}</td>
+                            <td className="px-4 py-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate('model', {
+                                    brand: row.brand,
+                                    model: row.model,
+                                  })
+                                }
+                                className="cursor-pointer font-semibold text-[#005829] hover:underline"
+                              >
+                                {row.model} →
+                              </button>
+                            </td>
                             <td className="px-4 py-2">
                               {row.year_start}–{row.year_end}
                             </td>
@@ -597,20 +709,49 @@ export default function ProductDetailPage({
                   </div>
                 )}
 
-                {onOpenFitmentModal && (
+                <div className="flex flex-wrap gap-3">
+                  {onOpenFitmentModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenFitmentModal(product.brand)}
+                      className="cursor-pointer rounded-[4px] bg-[#005829] px-5 py-2.5 text-[13px] font-semibold text-white hover:bg-[#29512F]"
+                    >
+                      Launch Interactive {product.brand} Fitment Finder
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => onOpenFitmentModal(product.brand)}
-                    className="cursor-pointer rounded-[4px] bg-[#005829] px-5 py-2.5 text-[13px] font-semibold text-white hover:bg-[#29512F]"
+                    onClick={openPrintableRopsWorksheet}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border border-[#29512F] bg-white px-4 py-2.5 text-[13px] font-semibold text-[#29512F] hover:bg-[#F4F8F5]"
                   >
-                    Launch Interactive {product.brand} Fitment Finder
+                    <FileDown className="h-4 w-4" />
+                    <span>Print ROPS Measurement Worksheet</span>
                   </button>
-                )}
+                </div>
               </div>
             )}
 
             {activeTab === 'specs' && (
-              <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+              <div className="space-y-6">
+                <div className="flex flex-wrap justify-end gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openPrintableSpecSheet(product, matchedFitment)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border border-[#29512F] bg-[#F4F8F5] px-4 py-2 text-[13px] font-semibold text-[#29512F] hover:bg-[#29512F] hover:text-white"
+                  >
+                    <FileDown className="h-4 w-4" />
+                    <span>Download / Print Spec Sheet</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openPrintableRopsWorksheet}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-[4px] border border-[#DADADA] bg-white px-4 py-2 text-[13px] font-semibold text-[#122014] hover:border-[#29512F]"
+                  >
+                    <FileDown className="h-4 w-4 text-[#005829]" />
+                    <span>ROPS Measurement Sheet</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
                 <table className="w-full border-collapse text-left text-[14px]">
                   <tbody className="divide-y divide-[#EAEAEA]">
                     <tr>
@@ -658,6 +799,7 @@ export default function ProductDetailPage({
                     </ul>
                   </div>
                 )}
+                </div>
               </div>
             )}
 
@@ -698,11 +840,11 @@ export default function ProductDetailPage({
                   </button>
                 </div>
 
-                {product.videoUrl && (
+                {sanitizeEmbedUrl(product.videoUrl) && (
                   <div className="lg:col-span-6">
                     <div className="aspect-video w-full overflow-hidden rounded border border-[#DADADA] bg-black">
                       <iframe
-                        src={product.videoUrl}
+                        src={sanitizeEmbedUrl(product.videoUrl)}
                         title={product.videoTitle || product.name}
                         className="h-full w-full"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -746,6 +888,181 @@ export default function ProductDetailPage({
                 </button>
               </div>
             )}
+
+            {activeTab === 'reviews' && (
+              <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+                <div className="space-y-4 lg:col-span-6">
+                  <h3 className="text-[16px] font-semibold text-[#122014]">
+                    Owner Stories &amp; Verified Install Feedback
+                  </h3>
+                  <div className="space-y-3">
+                    {testimonials.map((t, idx) => (
+                      <div
+                        key={`${t.name}-${idx}`}
+                        className="rounded border border-[#EAEAEA] bg-[#FAFBF9] p-4"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-bold text-[#122014]">{t.name}</span>
+                          <div className="flex gap-0.5 text-[#DC9A0E]">
+                            {Array.from({ length: 5 }).map((_, i) => (
+                              <Star key={i} className="h-3.5 w-3.5 fill-current" />
+                            ))}
+                          </div>
+                        </div>
+                        <div className="text-[11px] font-semibold text-[#29512F]">
+                          {t.equipment} · {t.location}
+                        </div>
+                        {t.photoUrl && (
+                          <img
+                            src={t.photoUrl}
+                            alt={t.equipment}
+                            className="mt-2 h-32 w-full rounded object-cover"
+                          />
+                        )}
+                        <p className="mt-2 text-[13px] text-[#444444]">&ldquo;{t.quote}&rdquo;</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-[6px] border border-[#D8E5DA] bg-[#F7FAF7] p-5 lg:col-span-6">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[16px] font-semibold text-[#122014]">
+                      Write a Review or Ask a Question
+                    </h3>
+                    <div className="inline-flex rounded border border-[#DADADA] bg-white p-0.5 text-[12px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setReviewForm((prev) => ({ ...prev, mode: 'review' }))}
+                        className={`cursor-pointer rounded px-2.5 py-1 ${
+                          reviewForm.mode === 'review' ? 'bg-[#29512F] text-white' : 'text-[#444444]'
+                        }`}
+                      >
+                        Write Review
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReviewForm((prev) => ({ ...prev, mode: 'question' }))}
+                        className={`cursor-pointer rounded px-2.5 py-1 ${
+                          reviewForm.mode === 'question' ? 'bg-[#29512F] text-white' : 'text-[#444444]'
+                        }`}
+                      >
+                        Ask Question
+                      </button>
+                    </div>
+                  </div>
+
+                  {reviewSubmitted ? (
+                    <div className="rounded border border-[#005829]/25 bg-white p-6 text-center">
+                      <CheckCircle2 className="mx-auto mb-2 h-9 w-9 text-[#005829]" />
+                      <p className="text-[14px] font-semibold text-[#122014]">
+                        {reviewForm.mode === 'question'
+                          ? 'Question sent to our Georgia fitment specialists!'
+                          : 'Review & photo submitted! Pending quick moderation.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setReviewSubmitted(false)}
+                        className="mt-2 cursor-pointer text-[12px] font-semibold text-[#005829] underline"
+                      >
+                        Submit another entry
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmitReviewOrQuestion} className="space-y-3 text-[13px]">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Your Name *"
+                          value={reviewForm.name}
+                          onChange={(e) => setReviewForm({ ...reviewForm, name: e.target.value })}
+                          className="rounded border border-[#DADADA] bg-white px-3 py-2"
+                        />
+                        <input
+                          type="text"
+                          placeholder={
+                            reviewForm.mode === 'question'
+                              ? 'Email or Phone (for reply)'
+                              : 'City & State'
+                          }
+                          value={reviewForm.location}
+                          onChange={(e) => setReviewForm({ ...reviewForm, location: e.target.value })}
+                          className="rounded border border-[#DADADA] bg-white px-3 py-2"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          placeholder="Tractor Model (e.g. Kubota L3901)"
+                          value={reviewForm.equipment}
+                          onChange={(e) =>
+                            setReviewForm({ ...reviewForm, equipment: e.target.value })
+                          }
+                          className="rounded border border-[#DADADA] bg-white px-3 py-2"
+                        />
+                        {reviewForm.mode === 'review' && (
+                          <select
+                            value={reviewForm.rating}
+                            onChange={(e) =>
+                              setReviewForm({ ...reviewForm, rating: Number(e.target.value) })
+                            }
+                            aria-label="Product star rating"
+                            className="rounded border border-[#DADADA] bg-white px-3 py-2"
+                          >
+                            {[5, 4, 3].map((r) => (
+                              <option key={r} value={r}>
+                                {r} Stars
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                      <textarea
+                        rows={3}
+                        required
+                        placeholder={
+                          reviewForm.mode === 'question'
+                            ? `Ask about ${product.name} ROPS dimensions or bracket fitment *`
+                            : 'Share your experience or installation feedback *'
+                        }
+                        value={reviewForm.quote}
+                        onChange={(e) => setReviewForm({ ...reviewForm, quote: e.target.value })}
+                        className="w-full rounded border border-[#DADADA] bg-white px-3 py-2"
+                      />
+                      {reviewForm.mode === 'review' && (
+                        <label className="flex cursor-pointer items-center justify-between rounded border border-dashed border-[#69727D] bg-white px-3 py-2 text-[12px] text-[#444444]">
+                          <span className="flex items-center gap-1.5">
+                            <Camera className="h-3.5 w-3.5 text-[#29512F]" />
+                            {reviewForm.photo
+                              ? `Photo: ${reviewForm.photo.name}`
+                              : 'Upload Install Photo (optional)'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleReviewPhotoSelect}
+                            className="hidden"
+                          />
+                          <span className="rounded bg-[#F4F4F4] px-2 py-0.5 text-[11px] font-semibold">
+                            Browse
+                          </span>
+                        </label>
+                      )}
+                      <button
+                        type="submit"
+                        className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-[4px] bg-[#005829] py-2.5 text-[13px] font-semibold text-white hover:bg-[#29512F]"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>
+                          {reviewForm.mode === 'question' ? 'Send Question' : 'Submit Review'}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
@@ -784,9 +1101,18 @@ export default function ProductDetailPage({
         {/* RECENTLY VIEWED ITEMS */}
         {recentlyViewedProducts.length > 0 && (
           <section className="mt-12 border-t border-[#EAEAEA] pt-10">
-            <h2 className="font-poppins-serif mb-6 text-[22px] font-semibold uppercase text-[#122014]">
-              RECENTLY VIEWED
-            </h2>
+            <div className="mb-6 flex items-center justify-between gap-4">
+              <h2 className="font-poppins-serif text-[22px] font-semibold uppercase text-[#122014]">
+                RECENTLY VIEWED
+              </h2>
+              <button
+                type="button"
+                onClick={clearRecentlyViewed}
+                className="cursor-pointer text-[12px] font-semibold text-[#69727D] underline hover:text-[#122014]"
+              >
+                Clear History
+              </button>
+            </div>
             <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
               {recentlyViewedProducts.map((rv) => (
                 <article

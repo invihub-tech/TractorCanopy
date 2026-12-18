@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronRight,
@@ -11,6 +11,8 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import useScrollReveal from '../hooks/useScrollReveal';
+import { OemBrandLogo } from './BrandVisuals';
 import { TOP_SELLER_MODELS } from '../data/fitmentDatabase';
 
 const EQUIPMENT_FILTERS = [
@@ -40,6 +42,7 @@ export function BrandsPage({ onNavigate }) {
   const [mountFilter, setMountFilter] = useState('All');
   const [sortBy, setSortBy] = useState('default');
   const [searchQuery, setSearchQuery] = useState('');
+  const brandsMainRef = useRef(null);
 
   const availableEquipmentFilters = useMemo(() => {
     const present = new Set(fitmentRows.map((r) => r.tractor_type).filter(Boolean));
@@ -124,8 +127,10 @@ export function BrandsPage({ onNavigate }) {
     searchQuery,
   ]);
 
+  useScrollReveal([brandCards.length, sortBy, equipmentFilter, mountFilter], brandsMainRef);
+
   return (
-    <main className="bg-white pb-16">
+    <main ref={brandsMainRef} className="bg-white pb-16">
       {/* Brand Showcase Hero */}
       <section
         className="relative overflow-hidden bg-[#1D3B22] py-14 text-white"
@@ -247,10 +252,10 @@ export function BrandsPage({ onNavigate }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {brandCards.map((card) => (
+            {brandCards.map((card, idx) => (
               <article
                 key={card.name}
-                className="group flex flex-col overflow-hidden rounded-[8px] border border-[#E5E7EB] bg-white shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:border-[#29512F]/40 hover:shadow-lg"
+                className={`tc-reveal tc-reveal-d${(idx % 4) + 1} group flex flex-col overflow-hidden rounded-[8px] border border-[#E5E7EB] bg-white shadow-2xs transition-all duration-300 hover:-translate-y-0.5 hover:border-[#29512F]/40 hover:shadow-lg`}
               >
                 {/* Brand Accent Top Strip */}
                 <div className="h-1.5 w-full" style={{ backgroundColor: card.accentHex }} />
@@ -260,6 +265,14 @@ export function BrandsPage({ onNavigate }) {
                   onClick={() => onNavigate('brand', { brand: card.name })}
                   className="relative flex h-[170px] cursor-pointer items-center justify-center overflow-hidden border-b border-[#F1F1F1] bg-[#FAFAFA] p-4"
                 >
+                  <div className="absolute left-3 top-3 z-10 rounded-md border border-[#EAEAEA] bg-white/95 px-2.5 py-1 shadow-xs">
+                    <OemBrandLogo
+                      brand={card.name}
+                      logoUrl={card.logoUrl}
+                      accentHex={card.accentHex}
+                      compact
+                    />
+                  </div>
                   <img
                     src={card.previewImage}
                     alt={`${card.name} aluminum canopy`}

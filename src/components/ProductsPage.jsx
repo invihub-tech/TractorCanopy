@@ -15,6 +15,7 @@ import {
 import { useStore } from '../context/StoreContext';
 import { ProductVisual } from './BrandVisuals';
 import { slugify } from '../data/fitmentDatabase';
+import { sanitizeEmbedUrl } from '../utils/urlSafety';
 
 const FALLBACK_DESCRIPTIONS = {
   'chain-saw-holder':
@@ -163,10 +164,10 @@ function ProductInfoModal({
                 </div>
               )}
 
-              {mediaMode === 'video' && product.videoUrl ? (
+              {mediaMode === 'video' && sanitizeEmbedUrl(product.videoUrl) ? (
                 <div className="aspect-[4/3] w-full overflow-hidden rounded-[6px] border border-[#DADADA] bg-black">
                   <iframe
-                    src={product.videoUrl}
+                    src={sanitizeEmbedUrl(product.videoUrl)}
                     title={product.videoTitle || product.name}
                     className="h-full w-full"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
