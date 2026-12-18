@@ -81,7 +81,7 @@ export default function App() {
   }, [wishlistIds]);
 
   useEffect(() => {
-    if (currentPage === 'admin') return undefined;
+    if (currentPage === 'admin' || currentPage === 'dealer-portal') return undefined;
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -230,6 +230,28 @@ export default function App() {
     );
   }
 
+  if (currentPage === 'dealer-portal') {
+    return (
+      <div className="min-h-screen bg-[#F3F5F4] text-[#122014]">
+        <DealerPortalPage
+          onNavigate={handleNavigate}
+          onAddToCart={handleAddToCart}
+          onSelectProduct={handleSelectProduct}
+          cartItems={cartItems}
+          cartCount={cartCount}
+          cartSubtotal={cartSubtotal}
+          onUpdateQty={handleUpdateQty}
+          onRemoveItem={handleRemoveItem}
+        />
+        {toastMsg && (
+          <div className="tc-animate-fade-up fixed bottom-5 right-5 z-50 rounded-md bg-[#122014] px-5 py-2.5 text-[14px] font-medium text-white shadow-xl">
+            {toastMsg}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#122014]">
       <Header
@@ -340,13 +362,6 @@ export default function App() {
         {currentPage === 'about' && <AboutPage onNavigate={handleNavigate} />}
         {currentPage === 'contact' && <ContactPage onNavigate={handleNavigate} />}
         {currentPage === 'become-a-dealer' && <DealerPage onNavigate={handleNavigate} />}
-        {currentPage === 'dealer-portal' && (
-          <DealerPortalPage
-            onNavigate={handleNavigate}
-            onAddToCart={handleAddToCart}
-            onSelectProduct={handleSelectProduct}
-          />
-        )}
         {currentPage === 'faq' && <FaqPage onNavigate={handleNavigate} />}
         {currentPage === 'installation' && (
           <InstallationPage onNavigate={handleNavigate} />
