@@ -261,11 +261,44 @@
   animation-play-state: paused;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .tc-reveal {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0);
+    transition: opacity 0.6s cubic-bezier(0.2, 0.65, 0.25, 1),
+      transform 0.6s cubic-bezier(0.2, 0.65, 0.25, 1);
+    will-change: opacity, transform;
+  }
+
+  .tc-reveal.is-visible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  .tc-reveal-d1 {
+    transition-delay: 70ms;
+  }
+
+  .tc-reveal-d2 {
+    transition-delay: 140ms;
+  }
+
+  .tc-reveal-d3 {
+    transition-delay: 210ms;
+  }
+
+  .tc-reveal-d4 {
+    transition-delay: 280ms;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .tc-ken-burns,
   .tc-hero-up,
-  .tc-marquee-track {
+  .tc-marquee-track,
+  .tc-reveal {
     animation: none;
+    transition: none;
     opacity: 1;
     transform: none;
   }

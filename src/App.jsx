@@ -15,6 +15,7 @@ import {
   DealerPage,
   FaqPage,
   InstallationPage,
+  OrderTrackingPage,
   TermsPage,
   TestimonialsPage,
 } from './components/InnerPages';
@@ -31,7 +32,7 @@ import DealerPortalPage from './components/DealerPortalPage';
 import SearchOverlayModal from './components/SearchOverlayModal';
 
 export default function App() {
-  const { products, dealerSession, getDealerPrice } = useStore();
+  const { products, dealerSession, getDealerPrice, trackEvent } = useStore();
   const [currentPage, setCurrentPage] = useState(() => {
     if (typeof window === 'undefined') return 'home';
     if (window.location.hash === '#/admin') return 'admin';
@@ -51,7 +52,16 @@ export default function App() {
   const [fitmentModalOpen, setFitmentModalOpen] = useState(false);
   const [fitmentModalBrand, setFitmentModalBrand] = useState(null);
   const [cartItems, setCartItems] = useState([]);
-  const [wishlistIds, setWishlistIds] = useState([]);
+  const [wishlistIds, setWishlistIds] = useState(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.localStorage.getItem('tc_wishlist_ids_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [quickViewProduct, setQuickViewProduct] = useState(null);
   const [enquireOpen, setEnquireOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -61,6 +71,14 @@ export default function App() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [currentPage, selectedProduct, fitmentRoute]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('tc_wishlist_ids_v1', JSON.stringify(wishlistIds));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [wishlistIds]);
 
   useEffect(() => {
     if (currentPage === 'admin') return undefined;
@@ -97,6 +115,12 @@ export default function App() {
       setShopFilters({ brand: 'All', category: 'All' });
     }
     setCurrentPage(page);
+    if (page === 'checkout') {
+      trackEvent('checkout_started', {
+        itemCount: cartItems.reduce((sum, i) => sum + i.quantity, 0),
+        isDealer: Boolean(dealerSession),
+      });
+    }
     if (typeof window !== 'undefined') {
       if (page === 'admin') {
         window.history.replaceState(null, '', '#/admin');
@@ -119,10 +143,23 @@ export default function App() {
   const handleSelectProduct = (product) => {
     setSelectedProduct(product);
     setCurrentPage('product');
+    if (product?.id) {
+      trackEvent('product_view', {
+        productId: product.id,
+        brand: product.brand,
+        category: product.category,
+      });
+    }
   };
 
   const handleAddToCart = (product, quantity = 1) => {
     if (product.salePrice === null) return;
+    trackEvent('add_to_cart', {
+      productId: product.id,
+      name: product.name,
+      quantity,
+      isDealer: Boolean(dealerSession),
+    });
     const finalUnitPrice = dealerSession
       ? getDealerPrice(product.salePrice)
       : product.salePrice;
@@ -302,7 +339,7 @@ export default function App() {
         )}
         {currentPage === 'about' && <AboutPage onNavigate={handleNavigate} />}
         {currentPage === 'contact' && <ContactPage onNavigate={handleNavigate} />}
-        {currentPage === 'become-a-dealer' && <DealerPage />}
+        {currentPage === 'become-a-dealer' && <DealerPage onNavigate={handleNavigate} />}
         {currentPage === 'dealer-portal' && (
           <DealerPortalPage
             onNavigate={handleNavigate}
@@ -315,6 +352,9 @@ export default function App() {
           <InstallationPage onNavigate={handleNavigate} />
         )}
         {currentPage === 'terms' && <TermsPage onNavigate={handleNavigate} />}
+        {currentPage === 'track-order' && (
+          <OrderTrackingPage onNavigate={handleNavigate} />
+        )}
         {currentPage === 'testimonials' && (
           <TestimonialsPage onNavigate={handleNavigate} />
         )}

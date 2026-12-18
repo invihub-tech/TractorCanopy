@@ -14,7 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { BrandLogo, ProductVisual } from './BrandVisuals';
+import { BrandLogo, OemBrandLogo, ProductVisual } from './BrandVisuals';
 
 const UTILITY_TICKER_ITEMS = [
   { label: 'Free ROPS Fitment Check', page: 'fitment' },
@@ -22,6 +22,32 @@ const UTILITY_TICKER_ITEMS = [
   { label: 'OEM Color-Matched Aluminum', page: 'brands' },
   { label: 'Dealer & Fleet Pricing Available', page: 'dealer-portal' },
 ];
+
+const getTickerItems = (promoTicker) => {
+  if (!Array.isArray(promoTicker) || promoTicker.length === 0) {
+    return UTILITY_TICKER_ITEMS;
+  }
+  const normalized = promoTicker
+    .map((entry, idx) => {
+      if (typeof entry === 'string') {
+        const label = entry.trim();
+        if (!label) return null;
+        const matched = UTILITY_TICKER_ITEMS.find(
+          (item) => item.label.toLowerCase() === label.toLowerCase()
+        );
+        return {
+          label,
+          page: matched?.page || UTILITY_TICKER_ITEMS[idx % UTILITY_TICKER_ITEMS.length]?.page || 'shop',
+        };
+      }
+      const label = String(entry?.label || '').trim();
+      return label ? { label, page: entry?.page || 'shop' } : null;
+    })
+    .filter(Boolean);
+  return normalized.length > 0 ? normalized : UTILITY_TICKER_ITEMS;
+};
+
+const activeTickerFallback = UTILITY_TICKER_ITEMS[0];
 
 export default function Header({
   currentPage,
@@ -65,12 +91,14 @@ export default function Header({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  const tickerItems = getTickerItems(companyInfo?.promoTicker);
+
   useEffect(() => {
     const timer = setInterval(() => {
-      setTickerIndex((prev) => (prev + 1) % UTILITY_TICKER_ITEMS.length);
+      setTickerIndex((prev) => (prev + 1) % tickerItems.length);
     }, 4200);
     return () => clearInterval(timer);
-  }, []);
+  }, [tickerItems.length]);
 
   const mobileOpen =
     typeof controlledMobileOpen === 'boolean'
@@ -122,21 +150,20 @@ export default function Header({
     }
   };
 
-  const activeTicker = UTILITY_TICKER_ITEMS[tickerIndex];
+  const safeTickerIdx = tickerIndex % tickerItems.length;
+  const activeTicker = tickerItems[safeTickerIdx] || activeTickerFallback;
 
   return (
     <header
       id="masthead"
-      className={`sticky top-0 z-[99] w-full bg-white transition-shadow duration-300 ${
-        scrolled ? 'shadow-md' : ''
-      }`}
+      className={`sticky top-0 z-[99] w-full bg-white transition-shadow duration-300 ${scrolled ? 'shadow-md' : ''
+        }`}
     >
       {/* Top Utility Bar (#29512F) with Rotating Promo Ticker */}
       <div className="w-full bg-[#29512F] text-white transition-all duration-300">
         <div
-          className={`mx-auto flex max-w-[1905px] flex-col items-center justify-between gap-1.5 px-4 text-[13px] transition-all duration-300 md:flex-row md:px-[50px] md:text-[15px] ${
-            scrolled ? 'py-[4px]' : 'py-[7px]'
-          }`}
+          className={`mx-auto flex max-w-[1905px] flex-col items-center justify-between gap-1.5 px-4 text-[13px] transition-all duration-300 md:flex-row md:px-[50px] md:text-[15px] ${scrolled ? 'py-[4px]' : 'py-[7px]'
+            }`}
         >
           <div className="flex flex-wrap items-center justify-center gap-4 md:gap-[26px]">
             <a
@@ -168,15 +195,14 @@ export default function Header({
               {activeTicker.label}
             </button>
             <div className="hidden items-center gap-1 sm:flex" aria-label="Ticker progress">
-              {UTILITY_TICKER_ITEMS.map((item, idx) => (
+              {tickerItems.map((item, idx) => (
                 <button
-                  key={item.label}
+                  key={`${item.label}-${idx}`}
                   type="button"
                   onClick={() => setTickerIndex(idx)}
                   aria-label={item.label}
-                  className={`h-1.5 w-1.5 cursor-pointer rounded-full transition-all ${
-                    idx === tickerIndex ? 'w-3 bg-white' : 'bg-white/40 hover:bg-white/70'
-                  }`}
+                  className={`h-1.5 w-1.5 cursor-pointer rounded-full transition-all ${idx === safeTickerIdx ? 'w-3 bg-white' : 'bg-white/40 hover:bg-white/70'
+                    }`}
                 />
               ))}
             </div>
@@ -230,9 +256,8 @@ export default function Header({
 
       {/* Main Header Bar (collapses slightly on scroll > 40px) */}
       <div
-        className={`mx-auto flex max-w-[1905px] items-center justify-between px-4 transition-all duration-300 md:px-[44px] xl:px-[60px] ${
-          scrolled ? 'py-[5px]' : 'py-[10px]'
-        }`}
+        className={`mx-auto flex max-w-[1905px] items-center justify-between px-4 transition-all duration-300 md:px-[44px] xl:px-[60px] ${scrolled ? 'py-[5px]' : 'py-[10px]'
+          }`}
       >
         <button
           type="button"
@@ -241,11 +266,10 @@ export default function Header({
           aria-label="Tractorcanopz Home"
         >
           <BrandLogo
-            className={`transition-all duration-300 ${
-              scrolled
-                ? 'w-[145px] sm:w-[190px] lg:w-[215px] xl:w-[255px]'
-                : 'w-[155px] sm:w-[215px] lg:w-[245px] xl:w-[300px]'
-            }`}
+            className={`transition-all duration-300 ${scrolled
+              ? 'w-[145px] sm:w-[190px] lg:w-[215px] xl:w-[255px]'
+              : 'w-[155px] sm:w-[215px] lg:w-[245px] xl:w-[300px]'
+              }`}
           />
         </button>
 
@@ -263,9 +287,8 @@ export default function Header({
                   <button
                     type="button"
                     onClick={() => handleLinkClick(item)}
-                    className={`flex ${navHeightClass} cursor-pointer items-center gap-1.5 px-[10px] xl:px-[14px] text-[14px] xl:text-[15px] font-medium leading-[24px] whitespace-nowrap transition-all duration-300 ${
-                      isActive ? 'text-[#707070]' : 'text-black hover:text-[#707070]'
-                    }`}
+                    className={`flex ${navHeightClass} cursor-pointer items-center gap-1.5 px-[10px] xl:px-[14px] text-[14px] xl:text-[15px] font-medium leading-[24px] whitespace-nowrap transition-all duration-300 ${isActive ? 'text-[#707070]' : 'text-black hover:text-[#707070]'
+                      }`}
                   >
                     <span>{item.label}</span>
                     {item.children && (
@@ -310,17 +333,12 @@ export default function Header({
                                   onClick={() => handleLinkClick(sub)}
                                   className="flex w-full cursor-pointer items-center justify-between text-left"
                                 >
-                                  <span className="flex items-center gap-2">
-                                    <span
-                                      className="h-3 w-3 shrink-0 rounded-full border border-black/15"
-                                      style={{
-                                        backgroundColor: cfg?.accentHex || '#29512F',
-                                      }}
-                                    />
-                                    <span className="text-[13px] font-semibold text-[#122014] hover:text-[#29512F]">
-                                      {sub.label}
-                                    </span>
-                                  </span>
+                                  <OemBrandLogo
+                                    brand={brandName}
+                                    logoUrl={cfg?.logoUrl}
+                                    accentHex={cfg?.accentHex}
+                                    compact
+                                  />
                                   {modelCount > 0 && (
                                     <span className="text-[11px] font-medium text-[#69727D]">
                                       {modelCount}
@@ -649,9 +667,8 @@ export default function Header({
                             aria-label={`Toggle ${item.label} submenu`}
                           >
                             <ChevronDown
-                              className={`h-4 w-4 transition-transform ${
-                                isExpanded ? 'rotate-180' : ''
-                              }`}
+                              className={`h-4 w-4 transition-transform ${isExpanded ? 'rotate-180' : ''
+                                }`}
                             />
                           </button>
                         )}

@@ -28,11 +28,20 @@ export default function SearchOverlayModal({
   onNavigate,
   onOpenFitmentModal,
 }) {
-  const { products, fitmentRows, brands, dealerSession, getDealerPrice } =
+  const { products, fitmentRows, brands, dealerSession, getDealerPrice, trackEvent } =
     useStore();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState('all'); // 'all' | 'fitment' | 'products'
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    const clean = query.trim();
+    if (!isOpen || clean.length < 2) return undefined;
+    const timer = setTimeout(() => {
+      trackEvent('search_query', { query: clean, scope });
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [isOpen, query, scope, trackEvent]);
 
   useEffect(() => {
     if (!isOpen) return undefined;

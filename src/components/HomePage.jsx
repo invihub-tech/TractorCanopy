@@ -12,9 +12,48 @@ import {
   ShoppingBag,
   Star,
   Tractor,
+  PlayCircle,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { ProductVisual } from './BrandVisuals';
+import useScrollReveal from '../hooks/useScrollReveal';
+import { OemBrandLogo } from './BrandVisuals';
+import { sanitizeEmbedUrl } from '../utils/urlSafety';
+import ProductCard from './ProductCard';
+
+const EQUIPMENT_CATEGORIES = [
+  {
+    id: 'sub-compact',
+    title: 'Sub-Compact Tractors',
+    subtitle: 'BX Series, JD 1-Series, GC1700, CS',
+    image: '/assets/images/bx-series.jpg',
+    page: 'shop',
+    filters: { brand: 'All', category: 'Canopies' },
+  },
+  {
+    id: 'compact',
+    title: 'Compact Tractors',
+    subtitle: 'B / L / LX Series, 2R/3E, CK / DK',
+    image: '/assets/images/l-series.jpg',
+    page: 'shop',
+    filters: { brand: 'All', category: 'COMPACT TRACTORS' },
+  },
+  {
+    id: 'zero-turn',
+    title: 'Zero-Turn Mowers',
+    subtitle: 'STIHL RZ, Kubota Z, Commercial Turf',
+    image: '/assets/images/stihl-rz.jpg',
+    page: 'shop',
+    filters: { brand: 'STIHL', category: 'All' },
+  },
+  {
+    id: 'utility-rtv',
+    title: 'Utility Vehicles / RTVs',
+    subtitle: 'RTV-X, RTV-400/500/520, Clamps & Guards',
+    image: '/assets/images/rtv-x.jpg',
+    page: 'shop',
+    filters: { brand: 'All', category: 'KUBOTA' },
+  },
+];
 
 const PRODUCT_SHOWCASE_TABS = [
   { id: 'featured', label: 'All Featured' },
@@ -41,11 +80,22 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
   const tabButtonRefs = useRef({});
   const trackRef = useRef(null);
   const isPausedRef = useRef(false);
+  const mainRef = useRef(null);
 
   const visibleBrands = useMemo(
     () => brandOrder.filter((name) => Boolean(brands[name])),
     [brandOrder, brands]
   );
+
+  const spotlightProduct = useMemo(
+    () =>
+      products.find((p) => p.featuredOnHome && p.videoUrl) ||
+      products.find((p) => p.id === 'l-series-canopies') ||
+      products[0],
+    [products]
+  );
+
+  useScrollReveal([visibleBrands.length, testimonials.length], mainRef);
 
   const activeProducts = useMemo(() => {
     let filtered = products;
@@ -171,7 +221,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
   };
 
   return (
-    <main>
+    <main ref={mainRef}>
       {/* 1. Full-Width Hero Carousel with Editorial Scrim Overlay & Ken Burns Motion */}
       <section
         className="relative min-h-[300px] w-full overflow-hidden bg-[#1E3521] sm:h-[400px] md:h-[490px] lg:h-[600px]"
@@ -211,19 +261,20 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
               className="tc-hero-up inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/35 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#86EFAC] backdrop-blur-[2px]"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              OEM Color-Matched Aluminum · Bolt-On ROPS
+              {companyInfo?.heroBadge || 'OEM Color-Matched Aluminum · Bolt-On ROPS'}
             </span>
             <h1
               style={{ animationDelay: '90ms' }}
               className="tc-hero-up font-poppins-serif mt-3 text-[26px] font-bold leading-[1.1] tracking-tight text-white drop-shadow-sm sm:text-[38px] lg:text-[50px]"
             >
-              Sun Or Rain, We&rsquo;ve Got You Covered.
+              {companyInfo?.heroTitle || "Sun Or Rain, We've Got You Covered."}
             </h1>
             <p
               style={{ animationDelay: '170ms' }}
               className="tc-hero-up mt-3 text-[13px] leading-[1.55] text-white/90 sm:text-[15px] lg:text-[16px]"
             >
-              Heavy-duty aluminum tractor &amp; zero-turn canopies paired with laser-cut steel mounting kits across 11 OEM brands.
+              {companyInfo?.heroSubtitle ||
+                'Heavy-duty aluminum tractor & zero-turn canopies paired with laser-cut steel mounting kits across 11 OEM brands.'}
             </p>
             <div
               style={{ animationDelay: '250ms' }}
@@ -235,7 +286,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
                 className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-[3px] bg-[#005829] px-5 py-2.5 text-[13px] font-semibold text-white shadow-lg transition-colors hover:bg-[#29512F] sm:text-[14px]"
               >
                 <Compass className="h-4 w-4" />
-                <span>Find Your Canopy</span>
+                <span>{companyInfo?.heroPrimaryCta || 'Find Your Canopy'}</span>
               </button>
               <button
                 type="button"
@@ -243,7 +294,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
                 className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-[3px] border border-white/60 bg-black/25 px-5 py-2.5 text-[13px] font-semibold text-white backdrop-blur-[2px] transition-colors hover:bg-white hover:text-[#122014] sm:text-[14px]"
               >
                 <ShoppingBag className="h-4 w-4" />
-                <span>Shop All Canopies</span>
+                <span>{companyInfo?.heroSecondaryCta || 'Shop All Canopies'}</span>
               </button>
             </div>
           </div>
@@ -301,7 +352,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
               }}
               aria-label="Supported tractor and mower brands"
             >
-              <div className="tc-marquee-track gap-3">
+              <div className="tc-marquee-track gap-3.5 py-1">
                 {[...visibleBrands, ...visibleBrands].map((brandName, idx) => {
                   const cfg = brands[brandName];
                   return (
@@ -309,18 +360,14 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
                       key={`${brandName}-${idx}`}
                       type="button"
                       onClick={() => onNavigate?.('brand', { brand: brandName })}
-                      className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-md border border-[#E6E6E6] bg-[#FAFAFA] px-4 py-2 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#29512F] hover:bg-white hover:shadow-sm"
+                      title={`Shop ${brandName} canopies`}
+                      className="flex h-[52px] min-w-[155px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#E6E6E6] bg-white px-4 py-2 shadow-[0_1px_4px_rgba(0,0,0,0.05)] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#29512F] hover:shadow-md"
                     >
-                      <span
-                        className="h-3 w-3 shrink-0 rounded-full border border-black/15"
-                        style={{ backgroundColor: cfg?.accentHex || '#29512F' }}
+                      <OemBrandLogo
+                        brand={brandName}
+                        logoUrl={cfg?.logoUrl}
+                        accentHex={cfg?.accentHex}
                       />
-                      <span className="text-[13px] font-bold tracking-wide text-[#122014] whitespace-nowrap">
-                        {brandName}
-                      </span>
-                      <span className="hidden text-[11px] font-medium text-[#69727D] sm:inline whitespace-nowrap">
-                        · {cfg?.defaultColor || 'OEM Match'}
-                      </span>
                     </button>
                   );
                 })}
@@ -334,7 +381,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
       <section className="bg-[#F0F0F0] py-[30px]">
         <div className="tc-container">
           <div className="grid grid-cols-1 items-center gap-8 md:grid-cols-2 md:gap-12">
-            <div className="flex justify-center">
+            <div className="tc-reveal tc-reveal-d1 flex justify-center">
               <img
                 src={companyInfo.aboutCutoutHomeSrc}
                 alt="Frame 36 (6)"
@@ -343,7 +390,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
                 className="block h-auto w-full max-w-[400px] object-contain"
               />
             </div>
-            <div>
+            <div className="tc-reveal tc-reveal-d2">
               <h2 className="font-poppins-serif mb-5 text-[33.6px] font-semibold leading-[1] text-[#29512F]">
                 About Us
               </h2>
@@ -355,10 +402,119 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
         </div>
       </section>
 
+      {/* 3.5 Shop by Equipment Category Hub + Featured Video Spotlight */}
+      <section className="border-t border-[#EAEAEA] bg-white py-12">
+        <div className="tc-container space-y-12">
+          {/* Visual 4-Card Equipment Category Grid */}
+          <div>
+            <div className="tc-reveal mb-6 flex flex-col items-center justify-between gap-3 sm:flex-row">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#29512F]">
+                  Browse By Equipment
+                </span>
+                <h2 className="font-poppins-serif text-[26px] font-semibold text-[#122014] sm:text-[30px]">
+                  Shop by Machine Category
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate?.('fitment')}
+                className="cursor-pointer text-[13px] font-semibold text-[#005829] hover:underline"
+              >
+                Use 30-Sec Model Fitment Finder →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 lg:gap-6">
+              {EQUIPMENT_CATEGORIES.map((cat, idx) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => onNavigate?.(cat.page, cat.filters)}
+                  className={`tc-reveal tc-reveal-d${(idx % 4) + 1} group flex cursor-pointer flex-col overflow-hidden rounded-lg border border-[#E6EAE6] bg-[#FAFAFA] text-left transition-all duration-300 hover:-translate-y-0.5 hover:border-[#29512F] hover:shadow-md`}
+                >
+                  <div className="aspect-[16/10] w-full overflow-hidden border-b border-[#EAEAEA] bg-white p-2">
+                    <img
+                      src={cat.image}
+                      alt={cat.title}
+                      loading="lazy"
+                      className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-105"
+                    />
+                  </div>
+                  <div className="p-4">
+                    <h3 className="text-[15px] font-bold text-[#122014] group-hover:text-[#005829]">
+                      {cat.title}
+                    </h3>
+                    <p className="mt-1 text-[12px] text-[#69727D]">{cat.subtitle}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 50/50 Featured Product Video Spotlight Band */}
+          {spotlightProduct && (
+            <div className="tc-reveal grid grid-cols-1 overflow-hidden rounded-xl border border-[#1E3521]/20 bg-[#122014] text-white shadow-lg lg:grid-cols-2">
+              <div className="aspect-video w-full bg-black lg:aspect-auto lg:min-h-[340px]">
+                {sanitizeEmbedUrl(spotlightProduct.videoUrl) ? (
+                  <iframe
+                    src={sanitizeEmbedUrl(spotlightProduct.videoUrl)}
+                    title={spotlightProduct.videoTitle || spotlightProduct.name}
+                    className="h-full min-h-[260px] w-full border-0"
+                    loading="lazy"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                ) : (
+                  <img
+                    src={spotlightProduct.image}
+                    alt={spotlightProduct.name}
+                    className="h-full w-full object-cover"
+                  />
+                )}
+              </div>
+
+              <div className="flex flex-col justify-between p-6 sm:p-10">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#86EFAC]">
+                    <PlayCircle className="h-3.5 w-3.5" />
+                    {companyInfo?.spotlightBadge || 'Product Spotlight · Why Aluminum Beats Plastic'}
+                  </span>
+                  <h2 className="font-poppins-serif mt-3 text-[26px] font-semibold leading-tight text-white sm:text-[32px]">
+                    {spotlightProduct.name}
+                  </h2>
+                  <p className="mt-3 text-[14px] leading-relaxed text-white/85">
+                    {companyInfo?.spotlightCopy ||
+                      'Laser-cut heavy-gauge aluminum with a 7-stage OEM color-matched powder coat eliminates cold-weather cracking, sagging, and branch punctures common on brittle ABS plastic tops.'}
+                  </p>
+                </div>
+
+                <div className="mt-6 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onSelectProduct?.(spotlightProduct)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-[4px] bg-[#005829] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#357A41]"
+                  >
+                    Inspect Spotlight Kit →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate?.('installation')}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-[4px] border border-white/35 px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-white/10"
+                  >
+                    Watch All Install Guides
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* 4. Interactive Tabbed Showcase + Right-to-Left Auto-Scrolling Carousel */}
       <section className="bg-white pb-[50px] pt-[30px]">
         <div className="tc-container">
-          <div className="mb-6 flex flex-col items-center justify-between gap-4">
+          <div className="tc-reveal mb-6 flex flex-col items-center justify-between gap-4">
             <h2 className="font-poppins-serif text-center text-[33.6px] font-semibold leading-[1] text-[#29512F]">
               Products
             </h2>
@@ -425,29 +581,13 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
               className="flex gap-4 overflow-x-hidden py-1 md:gap-6"
             >
               {marqueeProducts.map((product, idx) => (
-                <article
+                <ProductCard
                   key={`${activeTab}-${product.id}-${idx}`}
-                  onClick={() => onSelectProduct(product)}
-                  className="group relative w-[calc(50%-8px)] shrink-0 cursor-pointer border border-[#F1F1F1] bg-white p-3 transition-shadow duration-300 hover:shadow-md md:w-[calc(25%-18px)]"
-                >
-                  {product.onSale && (
-                    <span className="font-roboto absolute right-3 top-3 z-10 text-[12px] font-normal tracking-wide text-[#444444]">
-                      SALE!
-                    </span>
-                  )}
-
-                  <div className="aspect-[700/528] w-full overflow-hidden bg-white">
-                    <ProductVisual
-                      product={product}
-                      fit="contain"
-                      className="h-full w-full transition-transform duration-500 group-hover:scale-105"
-                    />
-                  </div>
-
-                  <h4 className="font-poppins-serif mt-4 min-h-[44px] text-center text-[16px] font-normal leading-[21.6px] text-[#444444] transition-colors duration-300 group-hover:text-[#DC9A0E] md:text-[18px]">
-                    {product.name}
-                  </h4>
-                </article>
+                  product={product}
+                  variant="marquee"
+                  onSelect={onSelectProduct}
+                  className="w-[calc(50%-8px)] shrink-0 cursor-pointer md:w-[calc(25%-18px)]"
+                />
               ))}
             </div>
 
@@ -475,7 +615,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
       {testimonials.length > 0 && (
         <section className="border-t border-[#EAEAEA] bg-[#162318] py-12 text-white">
           <div className="tc-container">
-            <div className="mb-9 flex flex-col items-center justify-between gap-4 text-center md:flex-row md:text-left">
+            <div className="tc-reveal mb-9 flex flex-col items-center justify-between gap-4 text-center md:flex-row md:text-left">
               <div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#86EFAC]">
                   <Star className="h-3.5 w-3.5 fill-[#DC9A0E] text-[#DC9A0E]" />
@@ -502,10 +642,11 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
                     : idx % 3 === 1
                     ? 'md:rotate-1'
                     : 'md:-rotate-2';
+                const delayClass = `tc-reveal-d${(idx % 3) + 1}`;
                 return (
                   <article
                     key={`${item.name}-${idx}`}
-                    className={`relative rounded-[2px] border-[7px] border-[#F5F5F2] bg-white p-5 text-[#122014] shadow-[0_12px_28px_rgba(0,0,0,0.35)] transition-transform duration-300 hover:rotate-0 hover:-translate-y-1 ${tiltClass}`}
+                    className={`tc-reveal ${delayClass} relative rounded-[2px] border-[7px] border-[#F5F5F2] bg-white p-5 text-[#122014] shadow-[0_12px_28px_rgba(0,0,0,0.35)] transition-transform duration-300 hover:rotate-0 hover:-translate-y-1 ${tiltClass}`}
                   >
                     {/* Top Masking-Tape Accent */}
                     <span
@@ -527,6 +668,15 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
                       </div>
                     </div>
 
+                    {item.photoUrl && (
+                      <img
+                        src={item.photoUrl}
+                        alt={`${item.equipment} owner install`}
+                        loading="lazy"
+                        className="mt-3 h-36 w-full rounded object-cover"
+                      />
+                    )}
+
                     <blockquote className="mt-4 min-h-[84px] text-[14px] leading-[1.6] text-[#333333]">
                       &ldquo;{item.quote}&rdquo;
                     </blockquote>
@@ -547,7 +697,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
       <section className="border-t border-[#EAEAEA] bg-white">
         <div className="grid grid-cols-1 lg:grid-cols-2">
           {/* Left: Direct Tractor Owners (D2C + Fitment + Financing) */}
-          <div className="border-t-4 border-[#29512F] bg-[#F5F7F5] px-6 py-12 sm:px-12 lg:px-16">
+          <div className="tc-reveal tc-reveal-d1 border-t-4 border-[#29512F] bg-[#F5F7F5] px-6 py-12 sm:px-12 lg:px-16">
             <div className="max-w-[580px]">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F4EA] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#005829]">
                 <Tractor className="h-3.5 w-3.5" />
@@ -595,7 +745,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
           </div>
 
           {/* Right: Authorized Dealers & Pro Program (B2B Wholesale) */}
-          <div className="border-t-4 border-[#DC9A0E] bg-[#122014] px-6 py-12 text-white sm:px-12 lg:px-16">
+          <div className="tc-reveal tc-reveal-d2 border-t-4 border-[#DC9A0E] bg-[#122014] px-6 py-12 text-white sm:px-12 lg:px-16">
             <div className="max-w-[580px]">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#86EFAC]">
                 <Building2 className="h-3.5 w-3.5" />

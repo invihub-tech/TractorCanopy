@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { EbayBadgeLogo, AmazonBadgeLogo } from './BrandVisuals';
+import { sanitizeHref } from '../utils/urlSafety';
 
 export default function FloatingWidgets({
   onNavigate,
@@ -41,11 +42,14 @@ export default function FloatingWidgets({
   });
 
   const socialLinks = [
-    { name: 'Facebook', href: companyInfo.facebookUrl, Icon: Facebook },
-    { name: 'Twitter', href: companyInfo.twitterUrl, Icon: Twitter },
-    { name: 'YouTube', href: companyInfo.youtubeUrl, Icon: Youtube },
-    { name: 'Instagram', href: companyInfo.instagramUrl, Icon: Instagram },
-  ].filter((item) => Boolean(item.href && item.href.trim()));
+    { name: 'Facebook', href: sanitizeHref(companyInfo.facebookUrl), Icon: Facebook },
+    { name: 'Twitter', href: sanitizeHref(companyInfo.twitterUrl), Icon: Twitter },
+    { name: 'YouTube', href: sanitizeHref(companyInfo.youtubeUrl), Icon: Youtube },
+    { name: 'Instagram', href: sanitizeHref(companyInfo.instagramUrl), Icon: Instagram },
+  ].filter((item) => Boolean(item.href));
+
+  const safeEbayUrl = sanitizeHref(companyInfo.ebayUrl);
+  const safeAmazonUrl = sanitizeHref(companyInfo.amazonUrl);
 
   useEffect(() => {
     const onScroll = () => {
@@ -85,11 +89,11 @@ export default function FloatingWidgets({
   return (
     <>
       {/* Left Edge Stacked eBay & Amazon Store Badges (Desktop/Tablet only) */}
-      {(companyInfo.ebayUrl || companyInfo.amazonUrl) && (
+      {(safeEbayUrl || safeAmazonUrl) && (
         <div className="fixed left-0 top-[38%] z-30 hidden -translate-y-1/2 flex-col shadow-lg md:flex">
-          {companyInfo.ebayUrl && (
+          {safeEbayUrl && (
             <a
-              href={companyInfo.ebayUrl}
+              href={safeEbayUrl}
               target="_blank"
               rel="noopener noreferrer"
               title="Visit Tractorcanopz on eBay"
@@ -98,9 +102,9 @@ export default function FloatingWidgets({
               <EbayBadgeLogo />
             </a>
           )}
-          {companyInfo.amazonUrl && (
+          {safeAmazonUrl && (
             <a
-              href={companyInfo.amazonUrl}
+              href={safeAmazonUrl}
               target="_blank"
               rel="noopener noreferrer"
               title="Visit Tractorcanopz on Amazon"
@@ -189,22 +193,20 @@ export default function FloatingWidgets({
               <button
                 type="button"
                 onClick={() => setActiveTab('help')}
-                className={`cursor-pointer rounded py-1.5 transition-colors ${
-                  activeTab === 'help'
-                    ? 'bg-[#005829] text-white shadow-xs'
-                    : 'text-white/75 hover:text-white'
-                }`}
+                className={`cursor-pointer rounded py-1.5 transition-colors ${activeTab === 'help'
+                  ? 'bg-[#005829] text-white shadow-xs'
+                  : 'text-white/75 hover:text-white'
+                  }`}
               >
                 Quick Fitment Help
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('enquiry')}
-                className={`cursor-pointer rounded py-1.5 transition-colors ${
-                  activeTab === 'enquiry'
-                    ? 'bg-[#005829] text-white shadow-xs'
-                    : 'text-white/75 hover:text-white'
-                }`}
+                className={`cursor-pointer rounded py-1.5 transition-colors ${activeTab === 'enquiry'
+                  ? 'bg-[#005829] text-white shadow-xs'
+                  : 'text-white/75 hover:text-white'
+                  }`}
               >
                 Enquire Now
               </button>
@@ -411,9 +413,8 @@ export default function FloatingWidgets({
           type="button"
           onClick={() => setAssistantOpen((prev) => !prev)}
           aria-expanded={assistantOpen}
-          className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors ${
-            assistantOpen ? 'bg-[#005829] text-white' : 'text-white hover:text-[#86EFAC]'
-          }`}
+          className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-semibold transition-colors ${assistantOpen ? 'bg-[#005829] text-white' : 'text-white hover:text-[#86EFAC]'
+            }`}
         >
           <MessageSquare className="h-4 w-4" />
           <span>Ask Us</span>
