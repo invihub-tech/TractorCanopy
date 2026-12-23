@@ -1,6 +1,0 @@
-{
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tractorcanopy",
-  "compatibility_date": "2025-12-01",
-  "pages_build_output_dir": "./dist"
-}

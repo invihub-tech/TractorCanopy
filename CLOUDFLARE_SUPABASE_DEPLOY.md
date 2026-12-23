@@ -46,13 +46,13 @@ You can deploy either via **Cloudflare Pages** (recommended — works with Git C
 
 ### Option A — Cloudflare Pages + Pages Functions (`functions/`) (Recommended)
 
-1. Make sure all files (including `functions/`, `cloudflare/`, and `wrangler.jsonc`) are **committed and pushed to GitHub**.
+1. Make sure all files (including `functions/` and `cloudflare/`) are **committed and pushed to GitHub**. *(Do not add a root `wrangler.jsonc` when managing build settings and variables in the Cloudflare Pages Dashboard, so Dashboard variables and `functions/` stay active without config conflicts.)*
 2. Go to **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git** and select your GitHub repository.
 3. Configure build settings:
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`
    - Cloudflare Pages automatically wires [`functions/api/[[path]].js`](./functions/api/[[path]].js) and [`functions/uploads/[[path]].js`](./functions/uploads/[[path]].js) so `/api/*` and `/uploads/*` never return `405 Method Not Allowed`.
-4. Under **Settings → Environment variables (Production)**, add all 7 variables from the table above (mark `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD`, and `JWT_SECRET` as encrypted secrets).
+4. Under **Settings → Variables and Secrets (Production)**, add all 7 variables from the table above (mark `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSWORD`, and `JWT_SECRET` as encrypted secrets).
 5. Trigger **Save and Deploy** (or run `npm run build ; npx wrangler pages deploy dist` from CLI, which deploys both `dist/` and `functions/`).
 
 ### Option B — Cloudflare Workers with Static Assets (uses `wrangler.worker.jsonc`)
