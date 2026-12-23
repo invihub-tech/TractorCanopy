@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, initSchema, seedDatabase } from './db.js';
-import { loadEnvIfPresent } from './auth.js';
+import { hashPassword, loadEnvIfPresent } from './auth.js';
 
 loadEnvIfPresent();
 
@@ -50,11 +50,14 @@ const brands = db.prepare('SELECT * FROM brands ORDER BY sort_order ASC').all();
 lines.push(`-- 1. Brands (${brands.length})`);
 for (const b of brands) {
   lines.push(
-    `INSERT INTO public.brands (name, slug, accent_hex, default_color, tagline, show_in_nav, sort_order) VALUES (${sqlStr(
+    `INSERT INTO public.brands (name, slug, accent_hex, default_color, tagline, logo_url, show_in_nav, sort_order) VALUES (${sqlStr(
       b.name
     )}, ${sqlStr(b.slug)}, ${sqlStr(b.accent_hex)}, ${sqlStr(b.default_color)}, ${sqlStr(
       b.tagline
-    )}, ${sqlBool(b.show_in_nav)}, ${sqlNum(b.sort_order, '0')}) ON CONFLICT (name) DO UPDATE SET slug = EXCLUDED.slug, accent_hex = EXCLUDED.accent_hex, default_color = EXCLUDED.default_color, tagline = EXCLUDED.tagline, show_in_nav = EXCLUDED.show_in_nav, sort_order = EXCLUDED.sort_order;`
+    )}, ${sqlStr(b.logo_url || '')}, ${sqlBool(b.show_in_nav)}, ${sqlNum(
+      b.sort_order,
+      '0'
+    )}) ON CONFLICT (name) DO UPDATE SET slug = EXCLUDED.slug, accent_hex = EXCLUDED.accent_hex, default_color = EXCLUDED.default_color, tagline = EXCLUDED.tagline, logo_url = EXCLUDED.logo_url, show_in_nav = EXCLUDED.show_in_nav, sort_order = EXCLUDED.sort_order;`
   );
 }
 lines.push('');
@@ -224,19 +227,45 @@ lines.push('');
 
 // 10. Dealers
 const dealers = db.prepare('SELECT * FROM dealers ORDER BY created_at ASC').all();
+const defaultDealerPw = process.env.DEALER_PASSWORD || 'TractorDealer!2026';
 lines.push(`-- 10. Dealers (${dealers.length})`);
 for (const d of dealers) {
+  // Ensure default seeded dealer uses Web-Crypto PBKDF2 hash compatible with Cloudflare Workers
+  const exportHash =
+    d.id === 'dealer-default' && !String(d.password_hash || '').startsWith('pbkdf2_sha256$')
+      ? hashPassword(defaultDealerPw)
+      : d.password_hash;
   lines.push(
     `INSERT INTO public.dealers (id, dealership_name, contact_name, email, phone, password_hash, discount_percent, payment_terms, status, created_at) VALUES (${sqlStr(
       d.id
     )}, ${sqlStr(d.dealership_name)}, ${sqlStr(d.contact_name)}, ${sqlStr(
       d.email
-    )}, ${sqlStr(d.phone)}, ${sqlStr(d.password_hash)}, ${sqlNum(
+    )}, ${sqlStr(d.phone)}, ${sqlStr(exportHash)}, ${sqlNum(
       d.discount_percent,
       '20'
     )}, ${sqlStr(d.payment_terms)}, ${sqlStr(d.status)}, ${sqlStr(
       d.created_at
-    )}::timestamptz) ON CONFLICT (id) DO UPDATE SET dealership_name = EXCLUDED.dealership_name, discount_percent = EXCLUDED.discount_percent, payment_terms = EXCLUDED.payment_terms, status = EXCLUDED.status;`
+    )}::timestamptz) ON CONFLICT (id) DO UPDATE SET dealership_name = EXCLUDED.dealership_name, password_hash = EXCLUDED.password_hash, discount_percent = EXCLUDED.discount_percent, payment_terms = EXCLUDED.payment_terms, status = EXCLUDED.status;`
+  );
+}
+lines.push('');
+
+// 11. Dealer Locations
+const dealerLocations = db
+  .prepare('SELECT * FROM dealer_locations ORDER BY state ASC, city ASC, name ASC')
+  .all();
+lines.push(`-- 11. Dealer Locations (${dealerLocations.length})`);
+for (const loc of dealerLocations) {
+  lines.push(
+    `INSERT INTO public.dealer_locations (id, name, state, city, zip, address, phone, brands_carried, active, created_at) VALUES (${sqlStr(
+      loc.id
+    )}, ${sqlStr(loc.name)}, ${sqlStr(loc.state)}, ${sqlStr(loc.city)}, ${sqlStr(
+      loc.zip
+    )}, ${sqlStr(loc.address)}, ${sqlStr(loc.phone)}, ${sqlStr(
+      loc.brands_carried
+    )}, ${sqlBool(loc.active)}, ${sqlStr(
+      loc.created_at
+    )}::timestamptz) ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, state = EXCLUDED.state, city = EXCLUDED.city, zip = EXCLUDED.zip, address = EXCLUDED.address, phone = EXCLUDED.phone, brands_carried = EXCLUDED.brands_carried, active = EXCLUDED.active;`
   );
 }
 lines.push('');

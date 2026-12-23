@@ -227,12 +227,36 @@ export function requireDealer(req) {
 
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
-  return `${salt}:${derived}`;
+  const iterations = 100000;
+  const derived = crypto
+    .pbkdf2Sync(String(password), Buffer.from(salt, 'hex'), iterations, 32, 'sha256')
+    .toString('hex');
+  return `pbkdf2_sha256$${iterations}$${salt}$${derived}`;
 }
 
 export function verifyPassword(password, storedHash) {
-  if (!storedHash || !storedHash.includes(':')) return false;
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.startsWith('pbkdf2_sha256$')) {
+    const parts = storedHash.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]);
+    const saltHex = parts[2];
+    const keyHex = parts[3];
+    if (!Number.isInteger(iterations) || iterations < 10000 || !saltHex || !keyHex) {
+      return false;
+    }
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    const derivedBuf = crypto.pbkdf2Sync(
+      String(password),
+      Buffer.from(saltHex, 'hex'),
+      iterations,
+      keyBuf.length,
+      'sha256'
+    );
+    if (keyBuf.length !== derivedBuf.length) return false;
+    return crypto.timingSafeEqual(keyBuf, derivedBuf);
+  }
+  if (!storedHash.includes(':')) return false;
   const [salt, keyHex] = storedHash.split(':');
   const keyBuf = Buffer.from(keyHex, 'hex');
   const derivedBuf = crypto.scryptSync(String(password), salt, 64);

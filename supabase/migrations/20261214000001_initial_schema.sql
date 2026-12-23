@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.brands (
   accent_hex TEXT NOT NULL DEFAULT '#29512F',
   default_color TEXT NOT NULL DEFAULT 'Black',
   tagline TEXT NOT NULL DEFAULT '',
+  logo_url TEXT NOT NULL DEFAULT '',
   show_in_nav BOOLEAN NOT NULL DEFAULT TRUE,
   sort_order INTEGER NOT NULL DEFAULT 0,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -287,6 +288,24 @@ CREATE TABLE IF NOT EXISTS public.dealers (
 
 CREATE INDEX IF NOT EXISTS idx_dealers_email ON public.dealers (LOWER(email));
 
+-- ----------------------------------------------------------------------------
+-- 14. DEALER LOCATIONS (Authorized Dealer Locator Directory)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.dealer_locations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  zip TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  brands_carried TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_dealer_locations_state_zip ON public.dealer_locations (state, zip);
+
 -- ============================================================================
 -- ROW LEVEL SECURITY (RLS)
 -- Note: service_role bypasses RLS automatically for Admin/Worker operations.
@@ -304,6 +323,7 @@ ALTER TABLE public.submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.analytics_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.dealers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.dealer_locations ENABLE ROW LEVEL SECURITY;
 
 -- Public read-only access for catalog & storefront configuration
 CREATE POLICY "Public read brands" ON public.brands FOR SELECT USING (TRUE);
@@ -315,6 +335,7 @@ CREATE POLICY "Public read series_pages" ON public.series_pages FOR SELECT USING
 CREATE POLICY "Public read model_pages" ON public.model_pages FOR SELECT USING (TRUE);
 CREATE POLICY "Public read products" ON public.products FOR SELECT USING (TRUE);
 CREATE POLICY "Public read site_settings" ON public.site_settings FOR SELECT USING (TRUE);
+CREATE POLICY "Public read active dealer_locations" ON public.dealer_locations FOR SELECT USING (active = TRUE);
 
 -- Admin write policies via Supabase Auth app_metadata role = 'admin'
 CREATE POLICY "Admin manage brands" ON public.brands FOR ALL
@@ -376,6 +397,10 @@ CREATE POLICY "Public register pending dealer" ON public.dealers FOR INSERT
 CREATE POLICY "Dealer read own profile" ON public.dealers FOR SELECT
   USING (auth.uid() = auth_user_id OR LOWER(email) = LOWER(COALESCE(auth.jwt() ->> 'email', '')));
 CREATE POLICY "Admin manage dealers" ON public.dealers FOR ALL
+  USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
+  WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
+
+CREATE POLICY "Admin manage dealer_locations" ON public.dealer_locations FOR ALL
   USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin')
   WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'admin');
 
