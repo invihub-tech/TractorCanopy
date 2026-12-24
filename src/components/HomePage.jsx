@@ -255,7 +255,7 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
 
         {/* Staggered Editorial Text & Dual CTA Overlay */}
         <div className="relative z-10 mx-auto flex h-full min-h-[300px] max-w-[1905px] items-center px-12 py-8 sm:min-h-0 sm:px-16 md:px-20 lg:px-[92px]">
-          <div key={heroIndex} className="max-w-[600px] text-white">
+          <div key={heroIndex} className="max-w-full text-white">
             <span
               style={{ animationDelay: '0ms' }}
               className="tc-hero-up inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-black/35 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#86EFAC] backdrop-blur-[2px]"
@@ -265,13 +265,13 @@ export default function HomePage({ onSelectProduct, onNavigate }) {
             </span>
             <h1
               style={{ animationDelay: '90ms' }}
-              className="tc-hero-up font-poppins-serif mt-3 text-[26px] font-bold leading-[1.1] tracking-tight text-white drop-shadow-sm sm:text-[38px] lg:text-[50px]"
+              className="tc-hero-up font-poppins-serif mt-3 whitespace-nowrap text-[clamp(14px,3.3vw,46px)] font-bold leading-[1.12] tracking-tight text-white drop-shadow-sm"
             >
               {companyInfo?.heroTitle || "Sun Or Rain, We've Got You Covered."}
             </h1>
             <p
               style={{ animationDelay: '170ms' }}
-              className="tc-hero-up mt-3 text-[13px] leading-[1.55] text-white/90 sm:text-[15px] lg:text-[16px]"
+              className="tc-hero-up mt-3 max-w-[600px] text-[13px] leading-[1.55] text-white/90 sm:text-[15px] lg:text-[16px]"
             >
               {companyInfo?.heroSubtitle ||
                 'Heavy-duty aluminum tractor & zero-turn canopies paired with laser-cut steel mounting kits across 11 OEM brands.'}
